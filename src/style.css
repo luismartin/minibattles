@@ -64,7 +64,7 @@ footer button { min-height: 44px; }
 #score div:last-child i { margin-left: auto; }
 #score small { color: var(--mute); font-size: 14px; }
 body[data-mode='setup'] #score { display: none; }
-#bar { position: absolute; z-index: 1; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 8px; }
+#bar { position: absolute; z-index: 1; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; width: max-content; max-width: calc(100% - 16px); }
 body[data-mode='setup'] #bar { display: none; }
 .seg { display: flex; }
 .seg button { border-radius: 0; margin-left: -1px; padding: 0 10px; }

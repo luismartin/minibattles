@@ -231,7 +231,7 @@ describe('terreno', () => {
     ms.sort((a, b) => a - b)
     console.log('abrupto', w, 'media', (ms.reduce((a, b) => a + b) / ms.length).toFixed(2), 'p99', ms[Math.floor(ms.length * 0.99)].toFixed(2), 'ms/paso')
     expect(ms[Math.floor(ms.length * 0.95)]).toBeLessThan(33)
-  })
+  }, 20000) // lo que se exige es el tiempo por paso; esto solo evita el tope genérico de 5 s
 })
 
 describe('destrucción', () => {

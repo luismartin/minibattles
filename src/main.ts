@@ -247,8 +247,14 @@ function showResult() {
 
 $('road').onclick = () => setPaving(!controls.onPath)
 $('unroad').onclick = () => { paths = []; repave() }
-$('start').onclick = () => { setPaving(false); stopDrawing(); deploy(); drawScore(); setMode('battle') }
-$('back').onclick = () => { deploy(); setMode('setup') }
+$('start').onclick = () => { setPaving(false); stopDrawing(); deploy(); drawScore(); setMode('battle'); view.frame(sim) }
+$('back').onclick = () => { deploy(); setMode('setup'); view.frame(null) }
+$('center').onclick = () => view.frame(sim)
+for (const b of document.querySelectorAll<HTMLButtonElement>('.full')) {
+  b.hidden = !document.fullscreenEnabled
+  b.onclick = () => { void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()) }
+  document.addEventListener('fullscreenchange', () => { b.textContent = document.fullscreenElement ? 'Salir de pantalla completa' : 'Pantalla completa' })
+}
 $('pause').onclick = () => setPaused(!paused)
 $('random').onclick = () => { stopDrawing(); squads = randomLayout(squads); drawPanel(); deploy() }
 $('ff').onchange = deploy

@@ -59,4 +59,5 @@ Todo lo que se ha pedido para Minibattles. Cada regla tiene al menos una prueba 
 
 - **R37** Zoom con la rueda o pellizcando, ni demasiado cerca ni demasiado lejos.
 - **R38** El tablero se puede girar.
+- **R42** La batalla aprovecha la pantalla en cualquier tamaño de tablero: al empezar, la cámara encuadra a los ejércitos.
 - **R39** Mueve miles de soldados con fluidez.

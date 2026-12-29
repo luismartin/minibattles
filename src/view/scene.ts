@@ -51,6 +51,8 @@ export class View {
   pitch = Math.atan(1 / Math.SQRT2)
   zoom = 1
   readonly look = new THREE.Vector3()
+  /** Encuadre hacia el que se desliza la cámara; lo cancela cualquier gesto. */
+  private goal: { x: number; z: number; zoom: number } | null = null
 
   constructor(private readonly host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
@@ -150,10 +152,37 @@ export class View {
     this.renderer.setSize(w, h)
   }
 
+  private aspect() { return this.host.clientWidth / Math.max(1, this.host.clientHeight) }
+  /** Metros que hay que ver a lo alto para que quepa el tablero entero, se gire como se gire. */
+  private whole() {
+    const diagonal = Math.hypot(BOARD.width, BOARD.depth)
+    return Math.max((diagonal * 1.03) / this.aspect(), diagonal * Math.sin(this.pitch) + 10)
+  }
   /** Altura visible en metros. */
-  private span() {
-    const aspect = this.host.clientWidth / Math.max(1, this.host.clientHeight)
-    return (Math.max(158 / aspect, 112) * this.scale) / this.zoom
+  private span() { return this.whole() / this.zoom }
+
+  /** Encuadra a quienes siguen en pie; sin nadie, el tablero entero. */
+  frame(sim: Sim | null) {
+    const c = Math.cos(this.yaw), s = Math.sin(this.yaw)
+    let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity
+    if (sim) for (let i = 0; i < sim.n; i++) {
+      if (sim.state[i] > St.Flee) continue
+      const u = sim.x[i] * c - sim.z[i] * s, v = sim.x[i] * s + sim.z[i] * c
+      u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v)
+    }
+    if (u0 > u1) { this.goal = { x: 0, z: 0, zoom: 1 }; return }
+    const u = (u0 + u1) / 2, v = (v0 + v1) / 2
+    // Aire para el marcador y los botones, que van encima.
+    const need = Math.max(((u1 - u0) * 1.12 + 4) / this.aspect(), ((v1 - v0) * Math.sin(this.pitch) + 6) * 1.3)
+    this.goal = { x: u * c + v * s, z: v * c - u * s, zoom: Math.max(1, Math.min(3.5 * this.scale, this.whole() / need)) }
+  }
+
+  private glide() {
+    const g = this.goal
+    if (!g) return
+    this.zoom *= Math.pow(g.zoom / this.zoom, 0.1)
+    this.look.x += (g.x - this.look.x) * 0.1; this.look.z += (g.z - this.look.z) * 0.1
+    if (Math.abs(g.zoom - this.zoom) < 0.002 && Math.hypot(g.x - this.look.x, g.z - this.look.z) < 0.05) this.goal = null
   }
 
   updateCamera() {
@@ -169,6 +198,7 @@ export class View {
 
   /** Desplaza la vista; solo tiene recorrido al acercarse, y nunca más allá del tablero. */
   pan(dxPx: number, dyPx: number) {
+    this.goal = null
     const m = this.span() / Math.max(1, this.host.clientHeight)
     const rx = Math.cos(this.yaw), rz = -Math.sin(this.yaw), fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw)
     const a = -dxPx * m, b = (dyPx * m) / Math.sin(this.pitch)
@@ -296,6 +326,7 @@ export class View {
     this.commit(this.bits, n)
     this.bits.instanceColor!.needsUpdate = true
 
+    this.glide()
     this.updateCamera()
     this.renderer.render(this.scene, this.camera)
   }

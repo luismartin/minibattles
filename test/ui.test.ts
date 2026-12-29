@@ -204,6 +204,32 @@ describe('interfaz', () => {
     $('back').click()
   })
 
+  it('R42 al empezar en el tablero enorme, los ejércitos llenan la pantalla y caben enteros', () => {
+    set($<HTMLSelectElement>('preset'), '0')
+    set($<HTMLSelectElement>('size'), '2')
+    mb.view.yaw = Math.PI / 4; mb.view.pitch = Math.atan(1 / Math.SQRT2)
+    mb.view.look.set(0, 0, 0); mb.view.setZoom(1)
+    $('start').click()
+    const s = mb.sim, v = new THREE.Vector3()
+    const box = () => {
+      let x = 0, y = 0
+      mb.view.updateCamera()
+      for (let i = 0; i < s.n; i++) { v.set(s.x[i], s.y[i], s.z[i]).project(mb.view.camera); x = Math.max(x, Math.abs(v.x)); y = Math.max(y, Math.abs(v.y)) }
+      return Math.max(x, y)
+    }
+    $('pause').click()
+    const before = box()
+    for (let k = 0; k < 120; k++) tick(16)
+    expect(box()).toBeGreaterThan(Math.max(0.7, before * 1.2)); expect(box()).toBeLessThan(1)
+    // Un gesto del usuario manda sobre el encuadre automático.
+    $('center').click(); mb.view.setZoom(4); tick(16)
+    expect(mb.view.zoom).toBe(4)
+    $('back').click()
+    for (let k = 0; k < 120; k++) tick(16)
+    expect(mb.view.zoom).toBeCloseTo(1, 1)
+    set($<HTMLSelectElement>('size'), '1')
+  })
+
   it('R17 tras empezar, la batalla se resuelve sola y anuncia al ganador', () => {
     for (const n of all<HTMLInputElement>('.squad input')) { n.value = '12'; n.dispatchEvent(new Event('input')) }
     $('start').click()
