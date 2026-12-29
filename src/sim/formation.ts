@@ -1,0 +1,78 @@
+import { BOARD, HALF_X, HALF_Z } from './board'
+import { mountInfo, type MountId } from './mounts'
+
+export interface Rect { x0: number; z0: number; x1: number; z1: number }
+export interface Squad { id: number; team: 0 | 1; weapon: string; count: number; rect: Rect; mount?: MountId }
+
+const MARGIN = 0.6
+
+const fit = (a: number, b: number, need: number, half: number): [number, number] => {
+  const lim = half - MARGIN
+  let lo = Math.max(-lim, Math.min(a, b)), hi = Math.min(lim, Math.max(a, b))
+  lo = Math.min(lo, lim); hi = Math.max(hi, -lim)
+  if (hi - lo < need) {
+    const c = (lo + hi) / 2
+    lo = c - need / 2; hi = c + need / 2
+    if (lo < -lim) { hi += -lim - lo; lo = -lim }
+    if (hi > lim) { lo = Math.max(-lim, lo - (hi - lim)); hi = lim }
+  }
+  return [lo, hi]
+}
+
+/**
+ * Reparte `count` soldados en filas dentro del rectángulo. Si no caben
+ * hombro con hombro, el rectángulo crece hasta que caben.
+ */
+export function formation(rect: Rect, count: number, gap = 0.85): { x: number; z: number }[] {
+  let w = Math.max(Math.abs(rect.x1 - rect.x0), 0.5)
+  let d = Math.max(Math.abs(rect.z1 - rect.z0), 0.5)
+  const need = Math.sqrt((count * gap * gap) / (w * d))
+  if (need > 1) { w *= need; d *= need }
+  w = Math.min(w, BOARD.width - 2 * MARGIN)
+  d = Math.min(Math.max(d, (count * gap * gap) / w), BOARD.depth - 2 * MARGIN)
+  const [x0, x1] = fit(rect.x0, rect.x1, w, HALF_X)
+  const [z0, z1] = fit(rect.z0, rect.z1, d, HALF_Z)
+  w = x1 - x0; d = z1 - z0
+
+  const cols = Math.max(1, Math.min(count, Math.round(Math.sqrt((count * w) / d))))
+  const rows = Math.ceil(count / cols)
+  const out: { x: number; z: number }[] = []
+  for (let i = 0; i < count; i++) {
+    const r = Math.floor(i / cols)
+    const inRow = r === rows - 1 ? count - r * cols : cols
+    out.push({
+      x: x0 + (w * ((i % cols) + 0.5)) / inRow,
+      z: z0 + (d * (r + 0.5)) / rows,
+    })
+  }
+  return out
+}
+
+const gapBetween = (a: Rect, b: Rect) =>
+  Math.hypot(Math.max(0, a.x0 - b.x1, b.x0 - a.x1), Math.max(0, a.z0 - b.z1, b.z0 - a.z1))
+
+/** Recoloca las tropas en rectángulos al azar, sin solapes y con hueco entre enemigos si cabe. */
+export function randomLayout(squads: Squad[], rnd: () => number = Math.random): Squad[] {
+  const placed: Squad[] = []
+  // Las tropas grandes primero: son las que menos sitio encuentran.
+  for (const q of [...squads].sort((a, b) => b.count - a.count)) {
+    let best: Rect | undefined, bestScore = -Infinity
+    for (let k = 0; k < 150; k++) {
+      const area = q.count * Math.max(1, mountInfo(q.mount).gap ** 2 * 1.1) * (1 + rnd() * 1.5 * (1 - k / 150))
+      const aspect = Math.exp((rnd() - 0.5) * 2.8)
+      const w = Math.min(BOARD.width - 4, Math.max(1, Math.sqrt(area * aspect)))
+      const d = Math.min(BOARD.depth - 4, Math.max(1, area / w))
+      const x0 = -HALF_X + 2 + rnd() * (BOARD.width - 4 - w), z0 = -HALF_Z + 2 + rnd() * (BOARD.depth - 4 - d)
+      const rect = { x0, z0, x1: x0 + w, z1: z0 + d }
+      let score = 0
+      for (const p of placed) {
+        const g = gapBetween(rect, p.rect), want = p.team === q.team ? 1.5 : 18
+        if (g < want) score -= (want - g) * (g === 0 ? 4 : 1)
+      }
+      if (score > bestScore) { bestScore = score; best = rect }
+      if (score === 0) break
+    }
+    placed.push({ ...q, rect: best! })
+  }
+  return squads.map(q => placed.find(p => p.id === q.id)!)
+}

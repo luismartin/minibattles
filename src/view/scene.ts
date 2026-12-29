@@ -1,0 +1,362 @@
+import * as THREE from 'three'
+import { BASE, BOARD } from '../sim/board'
+import type { Rect } from '../sim/formation'
+import { DT, St, type Sim, type Wreck } from '../sim/sim'
+import { FLAT, Terrain, type Point } from '../sim/terrain'
+import { WEAPONS } from '../sim/weapons'
+import { drawBeasts, MAX_PARTS } from './beasts'
+import { Land } from './land'
+
+const MAX_UNITS = 4000
+const MAX_STUCK = 1500
+const MAX_BITS = 2400
+const MAX_TRACERS = 600
+const MAX_BLASTS = 48
+const EDGE_POINTS = 40
+const BODY = { w: 0.62, h: 1.8, d: 0.42 }
+
+/** Escribe una caja girada (guiñada + cabeceo) en el buffer de instancias. */
+function put(a: Float32Array, i: number, x: number, y: number, z: number, yaw: number, pitch: number, w: number, h: number, l: number) {
+  const o = i * 16, cy = Math.cos(yaw), sy = Math.sin(yaw), c = Math.cos(pitch), s = Math.sin(pitch)
+  a[o] = cy * w; a[o + 1] = 0; a[o + 2] = -sy * w; a[o + 3] = 0
+  a[o + 4] = s * sy * h; a[o + 5] = c * h; a[o + 6] = s * cy * h; a[o + 7] = 0
+  a[o + 8] = c * sy * l; a[o + 9] = -s * l; a[o + 10] = c * cy * l; a[o + 11] = 0
+  a[o + 12] = x; a[o + 13] = y; a[o + 14] = z; a[o + 15] = 1
+}
+
+export class View {
+  readonly renderer: THREE.WebGLRenderer
+  readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 600)
+  private readonly scene = new THREE.Scene()
+  private readonly beasts; private readonly bodies; private readonly arms; private readonly shots
+  private readonly stuck; private readonly bits; private readonly tracers; private readonly blasts
+  private readonly outline: THREE.LineLoop
+  private readonly trace = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x000000, depthTest: false }))
+  private readonly land = new Land()
+  private readonly sun = new THREE.DirectionalLight(0xffffff, 2.45)
+  private terrain = new Terrain(FLAT)
+  /** Tamaño del tablero respecto al normal. */
+  private scale = 1
+  private stuckN = 0
+
+  private readonly bit = Array.from({ length: MAX_BITS }, () => ({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, r: 0, s: 0, life: 0, tone: 0, float: false }))
+  private bitAt = 0
+  private tracerList: { x: number; y: number; z: number; tx: number; ty: number; tz: number; life: number }[] = []
+  private blastList: { x: number; y: number; z: number; r: number; life: number }[] = []
+  private readonly colors = [new THREE.Color(), new THREE.Color()]
+  private readonly tmp = new THREE.Color()
+
+  // Cámara isométrica: solo giran la guiñada, el zoom y el punto de mira.
+  yaw = Math.PI / 4
+  pitch = Math.atan(1 / Math.SQRT2)
+  zoom = 1
+  readonly look = new THREE.Vector3()
+
+  constructor(private readonly host: HTMLElement) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
+    this.renderer.shadowMap.enabled = true
+    this.renderer.shadowMap.type = THREE.PCFShadowMap
+    host.appendChild(this.renderer.domElement)
+    this.scene.background = new THREE.Color(0x000000)
+
+    this.scene.add(this.land.group)
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0xa4acbc, 1.15))
+    this.sun.castShadow = true
+    this.sun.shadow.mapSize.set(4096, 4096)
+    this.sun.shadow.bias = -0.0006
+    this.sun.shadow.normalBias = 0.05
+    this.scene.add(this.sun)
+
+    const box = new THREE.BoxGeometry(1, 1, 1)
+    const make = (geo: THREE.BufferGeometry, mat: THREE.Material, n: number, shadow: boolean) => {
+      const m = new THREE.InstancedMesh(geo, mat, n)
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+      m.frustumCulled = false; m.castShadow = shadow; m.count = 0
+      this.scene.add(m)
+      return m
+    }
+    const dark = () => new THREE.MeshLambertMaterial({ color: 0x23252b })
+    this.bodies = make(box, new THREE.MeshLambertMaterial(), MAX_UNITS, true)
+    this.bodies.receiveShadow = true
+    this.bodies.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_UNITS * 3), 3)
+    this.arms = make(box, dark(), MAX_UNITS, true)
+    this.beasts = make(box, new THREE.MeshLambertMaterial(), MAX_PARTS, true)
+    this.beasts.receiveShadow = true
+    this.beasts.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTS * 3), 3)
+    this.shots = make(box, dark(), 8000, true)
+    this.stuck = make(box, dark(), MAX_STUCK, false)
+    this.bits = make(box, new THREE.MeshLambertMaterial(), MAX_BITS, true)
+    this.bits.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_BITS * 3), 3)
+    this.tracers = make(box, new THREE.MeshBasicMaterial({ color: 0xffa51f, transparent: true, opacity: 0.8 }), MAX_TRACERS, false)
+    this.blasts = make(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshLambertMaterial({ flatShading: true, emissive: 0x7a2c00 }), MAX_BLASTS, false)
+    this.blasts.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_BLASTS * 3), 3)
+
+    this.outline = new THREE.LineLoop(
+      new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(EDGE_POINTS * 12), 3)),
+      new THREE.LineBasicMaterial({ color: 0x000000, depthTest: false }),
+    )
+    this.outline.visible = false; this.outline.frustumCulled = false
+    this.trace.frustumCulled = false
+    this.scene.add(this.outline, this.trace)
+
+    new ResizeObserver(() => this.resize()).observe(host)
+    this.resize()
+  }
+
+  setColors(a: string, b: string) { this.colors[0].set(a); this.colors[1].set(b) }
+
+  setOutline(r: Rect | null) {
+    this.outline.visible = !!r
+    if (!r) return
+    const p = this.outline.geometry.getAttribute('position') as THREE.BufferAttribute
+    const c = [[r.x0, r.z0], [r.x1, r.z0], [r.x1, r.z1], [r.x0, r.z1]]
+    // Subdividido para que se pegue al relieve.
+    for (let i = 0; i < EDGE_POINTS * 4; i++) {
+      const e = Math.floor(i / EDGE_POINTS), t = (i % EDGE_POINTS) / EDGE_POINTS, a = c[e], b = c[(e + 1) % 4]
+      const x = a[0] + (b[0] - a[0]) * t, z = a[1] + (b[1] - a[1]) * t
+      p.setXYZ(i, x, this.terrain.height(x, z) + 0.06, z)
+    }
+    p.needsUpdate = true
+  }
+
+  /** Trazo provisional del camino que se está dibujando. */
+  setTrace(pts: Point[]) {
+    this.trace.visible = pts.length > 1
+    this.trace.geometry.dispose()
+    this.trace.geometry = new THREE.BufferGeometry().setFromPoints(pts.map(p => new THREE.Vector3(p.x, this.terrain.height(p.x, p.z) + 0.1, p.z)))
+  }
+
+  setTerrain(t: Terrain) {
+    this.terrain = t
+    this.scale = BOARD.width / BASE.width
+    this.land.build(t)
+    const k = this.scale
+    this.sun.position.set(-62 * k, 70 * k, 28 * k)
+    Object.assign(this.sun.shadow.camera, { left: -78 * k, right: 78 * k, top: 72 * k, bottom: -72 * k, near: 1, far: 220 * k })
+    this.sun.shadow.camera.updateProjectionMatrix()
+    this.camera.far = 600 * k
+    this.setZoom(this.zoom)
+  }
+
+  reset() {
+    this.land.sync()
+    this.stuckN = 0; this.tracerList = []; this.blastList = []
+    for (const b of this.bit) b.life = 0
+  }
+
+  private resize() {
+    const w = Math.max(1, this.host.clientWidth), h = Math.max(1, this.host.clientHeight)
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+    this.renderer.setSize(w, h)
+  }
+
+  /** Altura visible en metros. */
+  private span() {
+    const aspect = this.host.clientWidth / Math.max(1, this.host.clientHeight)
+    return (Math.max(158 / aspect, 112) * this.scale) / this.zoom
+  }
+
+  updateCamera() {
+    const h = this.span() / 2, w = h * (this.host.clientWidth / Math.max(1, this.host.clientHeight)), c = this.camera
+    c.left = -w; c.right = w; c.top = h; c.bottom = -h
+    const far = 250 * this.scale, k = Math.cos(this.pitch) * far
+    c.position.set(this.look.x + Math.sin(this.yaw) * k, this.look.y + Math.sin(this.pitch) * far, this.look.z + Math.cos(this.yaw) * k)
+    c.lookAt(this.look)
+    c.updateProjectionMatrix(); c.updateMatrixWorld()
+  }
+
+  setZoom(z: number) { this.zoom = Math.max(0.9, Math.min(7 * this.scale, z)); this.pan(0, 0) }
+
+  /** Desplaza la vista; solo tiene recorrido al acercarse, y nunca más allá del tablero. */
+  pan(dxPx: number, dyPx: number) {
+    const m = this.span() / Math.max(1, this.host.clientHeight)
+    const rx = Math.cos(this.yaw), rz = -Math.sin(this.yaw), fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw)
+    const a = -dxPx * m, b = (dyPx * m) / Math.sin(this.pitch)
+    const room = Math.max(0, Math.min(1, (this.zoom - 1) * 1.2))
+    this.look.x = THREE.MathUtils.clamp(this.look.x + rx * a + fx * b, -room * BOARD.width / 2, room * BOARD.width / 2)
+    this.look.z = THREE.MathUtils.clamp(this.look.z + rz * a + fz * b, -room * BOARD.depth / 2, room * BOARD.depth / 2)
+  }
+
+  /** Punto del tablero bajo el puntero. */
+  pick(clientX: number, clientY: number): { x: number; z: number } {
+    const r = this.renderer.domElement.getBoundingClientRect()
+    const ray = new THREE.Raycaster()
+    this.updateCamera()
+    ray.setFromCamera(new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, 1 - ((clientY - r.top) / r.height) * 2), this.camera)
+    const o = ray.ray.origin, d = ray.ray.direction
+    let t = -o.y / d.y
+    // Con relieve, el primer punto del rayo que toca el suelo queda antes que el plano.
+    if (!this.terrain.flat) for (let s = (14 - o.y) / d.y; s < t; s += 0.25) {
+      const x = o.x + d.x * s, z = o.z + d.z * s
+      if (Math.abs(x) <= BOARD.width / 2 && Math.abs(z) <= BOARD.depth / 2 && o.y + d.y * s <= this.terrain.height(x, z)) { t = s; break }
+    }
+    return {
+      x: THREE.MathUtils.clamp(o.x + d.x * t, -BOARD.width / 2, BOARD.width / 2),
+      z: THREE.MathUtils.clamp(o.z + d.z * t, -BOARD.depth / 2, BOARD.depth / 2),
+    }
+  }
+
+  private consume(sim: Sim) {
+    for (const t of sim.tracers) if (this.tracerList.length < MAX_TRACERS) this.tracerList.push({ ...t, life: 0.07 })
+    sim.tracers.length = 0
+    for (const s of sim.stuck) {
+      const l = WEAPONS[s.weapon].id === 'lanza' ? 1.9 : 0.9
+      put(this.stuck.instanceMatrix.array as Float32Array, this.stuckN++ % MAX_STUCK, s.x, s.y + l * 0.33, s.z,
+        Math.atan2(s.vx, s.vz), -Math.atan2(s.vy, Math.hypot(s.vx, s.vz)), 0.07, 0.07, l)
+      this.stuck.instanceMatrix.needsUpdate = true
+    }
+    sim.stuck.length = 0
+    this.stuck.count = Math.min(this.stuckN, MAX_STUCK)
+    for (const b of sim.blasts) {
+      if (this.blastList.length >= MAX_BLASTS) this.blastList.shift()
+      this.blastList.push({ ...b, life: 0 })
+      for (let i = 0; i < 26; i++) {
+        const p = this.bit[this.bitAt++ % MAX_BITS], a = Math.random() * 6.283, v = b.r * (0.5 + Math.random() * 1.6)
+        p.x = b.x; p.y = b.y + 0.2; p.z = b.z
+        p.vx = Math.cos(a) * v; p.vz = Math.sin(a) * v; p.vy = 4 + Math.random() * b.r * 2
+        p.r = a; p.s = 0.12 + Math.random() * 0.3; p.life = 1.2 + Math.random() * 1.4
+        p.tone = 0.11; p.float = false
+      }
+    }
+    sim.blasts.length = 0
+    for (const w of sim.wrecks) { this.land.wreck(w.prop, w.h); this.crumble(w) }
+    sim.wrecks.length = 0
+  }
+
+  /** Cascotes y polvo de un derribo. */
+  private crumble({ prop: q, what, h }: Wreck) {
+    const house = q.kind === 'house', all = what === 'down'
+    const chunks = house ? (all ? 90 : 45) : 8, dust = house ? (all ? 60 : 25) : 6
+    for (let i = 0; i < chunks + dust; i++) {
+      const p = this.bit[this.bitAt++ % MAX_BITS], a = Math.random() * 6.283, soft = i >= chunks
+      const u = Math.random() * 2 - 1, v = Math.random() * 2 - 1
+      p.x = q.x + u * (q.hw + 0.3); p.z = q.z + v * (q.hd + 0.3)
+      // Lo que se rompe es la parte alta; al hundirse, todo el volumen.
+      p.y = q.y + (all ? Math.random() * h : h * (0.6 + Math.random() * 0.4))
+      const out = (soft ? 1.5 : 3) * (0.4 + Math.random())
+      p.vx = u * out + Math.cos(a) * 0.8; p.vz = v * out + Math.sin(a) * 0.8
+      p.vy = soft ? 0.6 + Math.random() * 1.6 : Math.random() * 4
+      p.r = a; p.s = soft ? 0.7 + Math.random() * 1.3 : 0.2 + Math.random() * 0.55
+      p.life = soft ? 1.2 + Math.random() * 1.6 : 2.5 + Math.random() * 3
+      p.tone = soft ? 0.62 : 0.4 + Math.random() * 0.4; p.float = soft
+    }
+  }
+
+  /** `alpha`: fracción entre el paso anterior y el actual; `dt`: segundos simulados desde el último dibujo. */
+  render(sim: Sim, alpha: number, dt: number) {
+    this.consume(sim)
+    this.land.update(dt)
+    this.drawUnits(sim, alpha)
+    this.commit(this.beasts, drawBeasts(sim, alpha, this.terrain, this.colors, this.beasts.instanceMatrix.array as Float32Array, this.beasts.instanceColor!.array as Float32Array))
+    this.beasts.instanceColor!.needsUpdate = true
+
+    let m = this.shots.instanceMatrix.array as Float32Array
+    const back = (1 - alpha) * DT
+    for (let k = 0; k < sim.shots; k++) {
+      const w = WEAPONS[sim.sweapon[k]], vx = sim.svx[k], vy = sim.svy[k], vz = sim.svz[k]
+      const t = w.id === 'canon' ? 0.6 : w.id === 'granada' ? 0.28 : w.id === 'bazooka' ? 0.24 : 0.08
+      const l = w.id === 'canon' ? 0.6 : w.id === 'granada' ? 0.28 : w.id === 'bazooka' ? 1 : w.id === 'lanza' ? 1.9 : 1
+      put(m, k, sim.sx[k] - vx * back, sim.sy[k] - vy * back, sim.sz[k] - vz * back,
+        Math.atan2(vx, vz), -Math.atan2(vy, Math.hypot(vx, vz)), t, t, l)
+    }
+    this.commit(this.shots, sim.shots)
+
+    m = this.tracers.instanceMatrix.array as Float32Array
+    this.tracerList = this.tracerList.filter(t => (t.life -= dt) > 0)
+    this.tracerList.forEach((t, i) => {
+      const dx = t.tx - t.x, dy = t.ty - t.y, dz = t.tz - t.z, h = Math.hypot(dx, dz), l = Math.hypot(h, dy)
+      put(m, i, t.x + dx / 2, t.y + dy / 2, t.z + dz / 2, Math.atan2(dx, dz), -Math.atan2(dy, h), 0.07, 0.07, l)
+    })
+    this.commit(this.tracers, this.tracerList.length)
+
+    m = this.blasts.instanceMatrix.array as Float32Array
+    this.blastList = this.blastList.filter(b => (b.life += dt) < 0.42)
+    this.blastList.forEach((b, i) => {
+      const t = b.life / 0.42, r = b.r * 0.75 * Math.sqrt(t) * (t > 0.55 ? (1 - t) / 0.45 : 1) + 0.01
+      put(m, i, b.x, b.y + r * 0.35, b.z, b.x, 0, r, r, r)
+      this.blasts.setColorAt(i, this.tmp.setHSL(0.13 - t * 0.09, 1, 0.66 - t * 0.26))
+    })
+    this.commit(this.blasts, this.blastList.length)
+    this.blasts.instanceColor!.needsUpdate = true
+
+    m = this.bits.instanceMatrix.array as Float32Array
+    let n = 0
+    for (const p of this.bit) {
+      if (p.life <= 0) continue
+      p.life -= dt
+      if (p.float) { const k = Math.exp(-dt * 1.2); p.vx *= k; p.vy *= k; p.vz *= k } else p.vy -= 9.8 * dt
+      p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt
+      const floor = this.terrain.height(p.x, p.z) + p.s / 2
+      if (p.y < floor && p.y > floor - 3 && Math.abs(p.x) < BOARD.width / 2 && Math.abs(p.z) < BOARD.depth / 2) { p.y = floor; p.vy = 0; p.vx *= 0.8; p.vz *= 0.8 }
+      const s = p.s * Math.max(0, Math.min(1, p.life * 2))
+      const c = this.bits.instanceColor!.array, o = n * 3
+      c[o] = c[o + 1] = c[o + 2] = p.tone
+      put(m, n++, p.x, p.y, p.z, p.r, p.float ? p.r : p.r + p.y, s, s, s)
+    }
+    this.commit(this.bits, n)
+    this.bits.instanceColor!.needsUpdate = true
+
+    this.updateCamera()
+    this.renderer.render(this.scene, this.camera)
+  }
+
+  private commit(mesh: THREE.InstancedMesh, n: number) { mesh.count = n; mesh.instanceMatrix.needsUpdate = true }
+
+  private drawUnits(sim: Sim, a: number) {
+    const m = this.bodies.instanceMatrix.array as Float32Array, g = this.arms.instanceMatrix.array as Float32Array
+    const col = this.bodies.instanceColor!.array as Float32Array
+    const n = Math.min(sim.n, MAX_UNITS), time = sim.time
+    for (let i = 0; i < n; i++) {
+      const s = sim.state[i], w = WEAPONS[sim.weapon[i]]
+      const x = sim.px[i] + (sim.x[i] - sim.px[i]) * a, z = sim.pz[i] + (sim.z[i] - sim.pz[i]) * a
+      let y = sim.py[i] + (sim.y[i] - sim.py[i]) * a
+      let tilt = sim.ptilt[i] + (sim.tilt[i] - sim.ptilt[i]) * a, yaw = sim.heading[i]
+      const flying = sim.air[i] === 1
+      if (!flying && s === St.Dying) { // estertor leve
+        tilt += Math.sin(time * 4 + i) * 0.05
+        yaw += Math.sin(time * 2.3 + i * 1.7) * 0.09
+      } else if (!flying && s < St.Dying) {
+        const v = Math.min(1, Math.hypot(sim.vx[i], sim.vz[i]) / 3)
+        const b = sim.mount[i]
+        if (b) y += Math.abs(Math.sin(b.gait * (b.kind.id === 'horse' ? 0.8 : 0.55))) * 0.14 * v
+        else y += Math.abs(Math.sin(time * (s === St.Wounded ? 4 : 9) + i)) * 0.16 * v
+        if (w.kind === 'melee') tilt += sim.lunge[i] * 0.22
+        else tilt -= sim.lunge[i] * 0.08
+      }
+      if (!flying && !this.terrain.flat && Math.abs(tilt) > 0.8) { // tumbado: se amolda a la cuesta
+        const fx = Math.sin(yaw), fz = Math.cos(yaw)
+        tilt -= Math.atan((this.terrain.height(x + fx, z + fz) - this.terrain.height(x - fx, z - fz)) / 2)
+      }
+      const c = Math.cos(tilt), sn = Math.sin(tilt)
+      // A caballo solo asoma el cuerpo por encima del lomo.
+      const sunk = sim.mount[i]?.kind.id === 'horse' ? 0.75 : sim.mount[i] ? 0.35 : 0, tall = BODY.h - sunk
+      const cy = y + sunk + Math.abs(c) * (tall / 2) + Math.abs(sn) * (BODY.d / 2)
+      put(m, i, x, cy, z, yaw, tilt, BODY.w, tall, BODY.d)
+
+      const base = this.colors[sim.team[i]], o = i * 3
+      // Los caídos se apagan hacia el gris para que se lea quién sigue en pie.
+      const k = s === St.Dead ? 0.62 : s === St.Dying ? 0.4 : s === St.Wounded ? 0.2 : 0, q = s === St.Dead ? 0.3 : 0.45
+      col[o] = base.r + (q - base.r) * k; col[o + 1] = base.g + (q - base.g) * k; col[o + 2] = base.b + (q - base.b) * k
+
+      const [ww, wh, wl] = w.size
+      const sy = Math.sin(yaw), cyw = Math.cos(yaw)
+      if (w.id === 'canon') { // pieza apoyada en el suelo, delante del artillero
+        const f = 1.7 - sim.lunge[i] * 0.5
+        put(g, i, x + sy * f, this.terrain.height(x + sy * f, z + cyw * f) + 0.75, z + cyw * f, yaw, -0.18, ww, wh, wl)
+        continue
+      }
+      if (s >= St.Dying && !flying) { // arma caída junto al cuerpo
+        put(g, i, x + cyw * 0.6, y + Math.max(wh, ww) / 2 + 0.05, z - sy * 0.6, yaw + (i % 7) * 0.4, wh > wl ? Math.PI / 2 : 0, ww, wh, wl)
+        continue
+      }
+      // Mano derecha, en coordenadas del cuerpo.
+      const long = w.id === 'pica', bow = w.id === 'arco'
+      const lx = bow ? 0 : 0.4, ly = w.id === 'bazooka' ? 0.65 : 0.2, lz = (bow ? 0.45 : long ? 1 : wl * 0.35) + (w.kind === 'melee' ? sim.lunge[i] * 0.5 : 0)
+      const py = ly * c - lz * sn, pz = ly * sn + lz * c
+      const raise = w.kind !== 'melee' || long ? 0 : -0.9 + sim.lunge[i] * 1.3
+      put(g, i, x + lx * cyw + pz * sy, Math.max(y + 0.06, cy + py), z - lx * sy + pz * cyw, yaw, tilt + raise, ww, wh, wl)
+    }
+    this.commit(this.bodies, n); this.commit(this.arms, n)
+    this.bodies.instanceColor!.needsUpdate = true
+  }
+}

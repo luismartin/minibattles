@@ -1,0 +1,1051 @@
+/**
+ * Simulación de la batalla. No depende de Three.js ni del DOM: recibe una
+ * configuración, avanza a paso fijo y expone arrays que cualquier motor puede dibujar.
+ */
+import { CELL, COLS, HALF_X, HALF_Z, ROWS } from './board'
+import { formation, type Squad } from './formation'
+import { mountInfo, MOUNTS, type Beast } from './mounts'
+import { cross, FLAT, inside, LOOKAHEAD, rayHit, settle, Terrain, tIn, type Prop, topAt } from './terrain'
+import { KNIFE, WEAPONS, weaponIndex, type Weapon } from './weapons'
+
+export const DT = 1 / 30
+export const G = 9.8
+export const enum St { Fight, Flee, Wounded, Dying, Dead }
+
+export interface BattleConfig {
+  squads: Squad[]
+  friendlyFire: boolean
+  /** Inferioridad a partir de la cual empiezan las huidas (2 = el doble de enemigos). */
+  fleeRatio: number
+  seed?: number
+  /** Segundos entre disparos (o ráfagas) por arma; las que falten usan los de la tabla de armas. */
+  pauses?: Record<string, number>
+  /** Sin terreno, el tablero es llano y vacío. */
+  terrain?: Terrain
+}
+export interface Tracer { x: number; y: number; z: number; tx: number; ty: number; tz: number }
+export interface Blast { x: number; y: number; z: number; r: number }
+/** Un edificio pierde altura o se derrumba, o cae un árbol. `h`: altura que tenía. */
+export interface Wreck { prop: Prop; what: 'broken' | 'down'; h: number }
+export interface TeamCount { start: number; fight: number; flee: number; wounded: number; dying: number; dead: number }
+
+const EDGE = 0.4
+/** Celdas finas por lado de cada bloque grueso, y anillos finos que se miran antes de recurrir a los bloques. */
+const BLOCK = 5
+const NEAR_RINGS = 5
+const MAX_SHOTS = 8000
+/** Cuánto más rápido se va por un camino. */
+export const ROAD = 1.4
+/** Daño al caballo por cada m/s al ensartarse en una pica: a galope tendido, muere. */
+const PIKE = 32
+
+/** Rapidez necesaria para alcanzar (d, dy) saliendo con ángulo `a`; NaN si es imposible. */
+export function launchSpeed(d: number, dy: number, a: number): number {
+  const c = Math.cos(a)
+  return Math.sqrt((G * d * d) / (2 * c * c * (d * Math.tan(a) - dy)))
+}
+
+export class Sim {
+  readonly n: number
+  readonly x; readonly y; readonly z
+  readonly px; readonly py; readonly pz
+  readonly vx; readonly vy; readonly vz
+  readonly heading; readonly tilt; readonly ptilt; readonly spin
+  readonly hp; readonly cool; readonly timer; readonly brave; readonly lunge
+  readonly team; readonly state; readonly weapon; readonly air; readonly fall
+  readonly target; readonly ammo; readonly burst; readonly blocked
+  /** Huía, pero no tiene escapatoria y planta cara. */
+  readonly cornered: Uint8Array
+  /** Animales, con o sin jinete, y el que monta cada soldado. */
+  readonly beasts: Beast[] = []
+  readonly mount: (Beast | null)[]
+  /** Altura de los pies sobre el suelo, y cuánto abulta de más respecto a un soldado a pie. */
+  readonly seat: Float32Array
+  private readonly bulk: Float32Array
+  /** ¿Ve a su objetivo ahora mismo? Y cuándo lo vio a él algún enemigo por última vez. */
+  readonly seen: Uint8Array
+  private readonly spotted: Float32Array
+  /** Refugio elegido, por qué esquina, y hasta cuándo acecha quien prepara una emboscada. */
+  readonly cover: (Prop | null)[]
+  private readonly corner: Int8Array
+  private readonly lurk: Float32Array
+  /** No vuelve a buscar refugio antes de este momento. */
+  private readonly bold: Float32Array
+  /** Salta desde un escondite: el primer golpe pilla desprevenido. */
+  readonly ambush: Uint8Array
+  /** Bajas causadas por sorpresa, para poder comprobarlo. */
+  surprises = 0
+  /** Tropa de cada soldado; si ya rompió la formación; y el ritmo común mientras la mantiene. */
+  readonly squad: Uint16Array
+  readonly loose: Uint8Array
+  private readonly march: Float32Array
+  private guests = new Map<Prop, [number, number]>()
+  readonly terrain: Terrain
+  /** Obstáculo que cada soldado está rodeando, y por qué lado. */
+  private readonly around: (Prop | null)[]; private readonly side: Int8Array
+
+  // Proyectiles (arrays compactos: al eliminar uno, el último ocupa su sitio).
+  shots = 0
+  readonly sx = new Float32Array(MAX_SHOTS); readonly sy = new Float32Array(MAX_SHOTS); readonly sz = new Float32Array(MAX_SHOTS)
+  readonly svx = new Float32Array(MAX_SHOTS); readonly svy = new Float32Array(MAX_SHOTS); readonly svz = new Float32Array(MAX_SHOTS)
+  readonly sage = new Float32Array(MAX_SHOTS); readonly steam = new Uint8Array(MAX_SHOTS); readonly sweapon = new Uint8Array(MAX_SHOTS)
+
+  /** Sucesos que consume y vacía quien dibuja. */
+  tracers: Tracer[] = []
+  blasts: Blast[] = []
+  wrecks: Wreck[] = []
+  stuck: { x: number; y: number; z: number; vx: number; vy: number; vz: number; weapon: number }[] = []
+
+  time = 0
+  tick = 0
+  winner: -1 | 0 | 1 | 2 = -1 // 2 = empate
+  counts: [TeamCount, TeamCount]
+
+  private readonly head = [new Int32Array(COLS * ROWS), new Int32Array(COLS * ROWS)]
+  private readonly next: Int32Array
+  // Cuadrícula gruesa con los enemigos en pie, para buscar lejos sin recorrer celdas vacías.
+  private readonly bcols = Math.ceil(COLS / BLOCK)
+  private readonly bhead = [0, 1].map(() => new Int32Array(this.bcols * Math.ceil(ROWS / BLOCK)))
+  private readonly bnext: Int32Array
+  private rngState: number
+
+  constructor(readonly cfg: BattleConfig) {
+    this.rngState = cfg.seed ?? 1
+    const n = (this.n = cfg.squads.reduce((s, q) => s + q.count, 0))
+    const f = () => new Float32Array(n)
+    this.x = f(); this.y = f(); this.z = f(); this.px = f(); this.py = f(); this.pz = f()
+    this.vx = f(); this.vy = f(); this.vz = f()
+    this.heading = f(); this.tilt = f(); this.ptilt = f(); this.spin = f()
+    this.hp = f().fill(100); this.cool = f(); this.timer = f(); this.brave = f(); this.lunge = f()
+    this.team = new Uint8Array(n); this.state = new Uint8Array(n); this.weapon = new Uint8Array(n)
+    this.air = new Uint8Array(n); this.fall = new Int8Array(n).fill(1)
+    this.target = new Int32Array(n).fill(-1); this.ammo = f(); this.burst = new Uint8Array(n); this.blocked = new Uint8Array(n)
+    this.next = new Int32Array(n); this.bnext = new Int32Array(n)
+    this.terrain = cfg.terrain ?? new Terrain(FLAT)
+    this.terrain.restore()
+    this.cornered = new Uint8Array(n)
+    this.squad = new Uint16Array(n); this.loose = new Uint8Array(cfg.squads.length); this.march = new Float32Array(cfg.squads.length).fill(1)
+    this.seen = new Uint8Array(n); this.spotted = f().fill(-99); this.lurk = f(); this.bold = f(); this.ambush = new Uint8Array(n)
+    this.cover = new Array(n).fill(null); this.corner = new Int8Array(n).fill(1)
+    this.mount = new Array(n).fill(null); this.seat = f(); this.bulk = f()
+    this.around = new Array(n).fill(null); this.side = new Int8Array(n)
+
+    let i = 0
+    const cx = [0, 0], cz = [0, 0], cn = [0, 0]
+    const taken = new Set<string>()
+    for (const [k, q] of cfg.squads.entries()) {
+      const w = weaponIndex(q.weapon), info = mountInfo(q.mount), spots = formation(q.rect, q.count, info.gap)
+      // Un cañón no se puede llevar a cuestas.
+      const m = !q.mount || q.mount === 'foot' || q.weapon === 'canon' ? null : MOUNTS[q.mount]
+      settle(spots, this.terrain, taken, m ? m.radius + 0.1 : 0.5)
+      for (const p of spots) {
+        this.x[i] = this.px[i] = p.x; this.z[i] = this.pz[i] = p.z
+        const ground = this.terrain.height(p.x, p.z)
+        if (m) {
+          this.seat[i] = m.seat; this.bulk[i] = m.radius - 0.4
+          const b: Beast = {
+            kind: m, team: q.team, rider: i, x: p.x, y: ground, z: p.z, px: p.x, py: ground, pz: p.z, vx: 0, vy: 0, vz: 0, heading: 0, aim: 0,
+            hp: m.hp, dead: false, roll: 0, proll: 0, side: this.rnd() < 0.5 ? -1 : 1, gait: this.rnd() * 6, cool: 0, panic: 0, stall: 0, wheel: 0,
+          }
+          this.mount[i] = b
+          this.beasts.push(b)
+        }
+        this.y[i] = this.py[i] = ground + this.seat[i]
+        this.squad[i] = k; this.team[i] = q.team; this.weapon[i] = w; this.ammo[i] = WEAPONS[w].ammo
+        this.brave[i] = 0.4 + this.rnd() * 1.2
+        this.cool[i] = this.rnd() * this.pause(WEAPONS[w])
+        cx[q.team] += p.x; cz[q.team] += p.z; cn[q.team]++
+        i++
+      }
+    }
+    for (let k = 0; k < n; k++) {
+      const t = this.team[k], e = 1 - t
+      if (cn[0] && cn[1]) this.heading[k] = Math.atan2(cx[e] / cn[e] - cx[t] / cn[t], cz[e] / cn[e] - cz[t] / cn[t])
+    }
+    for (const b of this.beasts) b.heading = this.heading[b.rider]
+    this.counts = this.count()
+  }
+
+  private pause(w: Weapon) { return this.cfg.pauses?.[w.id] ?? w.cooldown }
+
+  rnd(): number {
+    let t = (this.rngState = (this.rngState + 0x6d2b79f5) | 0)
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+  private gauss() { return (this.rnd() + this.rnd() + this.rnd() - 1.5) * 1.6 }
+
+  private count(): [TeamCount, TeamCount] {
+    const z = (): TeamCount => ({ start: 0, fight: 0, flee: 0, wounded: 0, dying: 0, dead: 0 })
+    const c: [TeamCount, TeamCount] = [z(), z()]
+    const keys = ['fight', 'flee', 'wounded', 'dying', 'dead'] as const
+    for (let i = 0; i < this.n; i++) { const t = c[this.team[i]]; t.start++; t[keys[this.state[i]]]++ }
+    return c
+  }
+
+  private cellOf(x: number, z: number) {
+    const c = Math.max(0, Math.min(COLS - 1, Math.floor((x + HALF_X) / CELL)))
+    const r = Math.max(0, Math.min(ROWS - 1, Math.floor((z + HALF_Z) / CELL)))
+    return r * COLS + c
+  }
+
+  private buildGrid() {
+    this.head[0].fill(-1); this.head[1].fill(-1); this.bhead[0].fill(-1); this.bhead[1].fill(-1)
+    for (let i = 0; i < this.n; i++) {
+      if (this.state[i] === St.Dead) continue
+      const c = this.cellOf(this.x[i], this.z[i]), h = this.head[this.team[i]]
+      this.next[i] = h[c]; h[c] = i
+      if (this.state[i] === St.Dying) continue
+      const b = Math.floor(Math.floor(c / COLS) / BLOCK) * this.bcols + Math.floor((c % COLS) / BLOCK), bh = this.bhead[this.team[i]]
+      this.bnext[i] = bh[b]; bh[b] = i
+    }
+  }
+
+  step() {
+    this.px.set(this.x); this.py.set(this.y); this.pz.set(this.z); this.ptilt.set(this.tilt)
+    this.time += DT; this.tick++
+    this.buildGrid()
+    if (this.tick % 15 === 0) this.countGuests()
+    if (this.tick % 10 === 1) this.pacing()
+    if (this.winner < 0) this.morale()
+    for (let i = 0; i < this.n; i++) if (this.state[i] !== St.Dead || this.air[i]) this.unit(i)
+    this.separate()
+    for (const b of this.beasts) this.beast(b)
+    for (let i = 0; i < this.n; i++) this.pose(i)
+    this.moveShots()
+    this.counts = this.count()
+    const up = this.counts.map(c => c.fight + c.flee)
+    const alive = this.counts.map((c, t) => up[t] + c.wounded)
+    if (this.winner < 0) {
+      if ((!alive[0] && !alive[1]) || (!up[0] && !up[1])) this.winner = 2
+      else if (!alive[0]) this.winner = 1
+      else if (!alive[1]) this.winner = 0
+    }
+  }
+
+  // ---------------------------------------------------------------- moral
+
+  private morale() {
+    for (const t of [0, 1]) {
+      const own = this.counts[t], foe = this.counts[1 - t]
+      // Si ya nadie persigue, los que huían vuelven a la lucha.
+      const rally = foe.fight === 0
+      const left = own.fight / Math.max(1, own.start), foeLeft = foe.fight / Math.max(1, foe.start)
+      // Se huye por inferioridad numérica o por ir perdiendo mucho más deprisa que el rival,
+      // pero nunca antes de haber sufrido bajas apreciables.
+      const odds = Math.max(foe.fight / Math.max(1, own.fight), foeLeft / Math.max(0.01, left))
+      const over = left < 0.8 ? odds - this.cfg.fleeRatio : -1
+      if (!rally && over <= 0) continue
+      const chance = (0.015 + 0.03 * Math.min(over, 4)) * DT
+      for (let i = 0; i < this.n; i++) {
+        if (this.team[i] !== t) continue
+        if (rally) { if (this.state[i] === St.Flee) this.state[i] = St.Fight }
+        else if (this.state[i] === St.Fight && this.rnd() < chance / this.brave[i]) {
+          this.state[i] = St.Flee; this.timer[i] = 0
+        }
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- soldados
+
+  private findTarget(i: number): number {
+    const w = WEAPONS[this.weapon[i]], ranged = w.kind !== 'melee'
+    const x = this.x[i], z = this.z[i], h = this.head[1 - this.team[i]]
+    const c0 = Math.floor((x + HALF_X) / CELL), r0 = Math.floor((z + HALF_Z) / CELL)
+    let best = -1, score = Infinity
+    for (let ring = 0; ring <= NEAR_RINGS; ring++) {
+      if (best >= 0 && (ring - 1) * CELL * 0.7 > score) break
+      for (let r = Math.max(0, r0 - ring); r <= Math.min(ROWS - 1, r0 + ring); r++) {
+        const step = Math.abs(r - r0) === ring ? 1 : 2 * ring || 1
+        for (let c = c0 - ring; c <= c0 + ring; c += step) {
+          if (c < 0 || c >= COLS) continue
+          for (let j = h[r * COLS + c]; j >= 0; j = this.next[j]) {
+            let s = Math.hypot(this.x[j] - x, this.z[j] - z)
+            // A los moribundos solo se les remata si están a mano.
+            if (this.state[j] === St.Dying) { if (ranged || s > 4) continue; s = s * 2 + 1 }
+            else if (this.state[j] === St.Wounded) s *= 1.4
+            // Quien dispara reparte el fuego en vez de elegir siempre al más próximo.
+            if (ranged) s *= 0.7 + this.rnd() * 0.6
+            if (s < score) { score = s; best = j }
+          }
+        }
+      }
+    }
+    return best >= 0 ? best : this.findFar(x, z, 1 - this.team[i], ranged)
+  }
+
+  /** El enemigo más próximo del bloque ocupado más cercano. */
+  private findFar(x: number, z: number, foe: number, ranged: boolean): number {
+    const heads = this.bhead[foe], size = BLOCK * CELL
+    let block = -1, score = Infinity
+    for (let b = 0; b < heads.length; b++) {
+      if (heads[b] < 0) continue
+      const x0 = (b % this.bcols) * size - HALF_X, z0 = Math.floor(b / this.bcols) * size - HALF_Z
+      let s = Math.hypot(Math.max(0, x0 - x, x - x0 - size), Math.max(0, z0 - z, z - z0 - size))
+      if (ranged) s *= 0.7 + this.rnd() * 0.6
+      if (s < score) { score = s; block = b }
+    }
+    if (block < 0) return -1
+    let best = -1
+    score = Infinity
+    for (let j = heads[block]; j >= 0; j = this.bnext[j]) {
+      let s = Math.hypot(this.x[j] - x, this.z[j] - z)
+      if (ranged) s *= 0.7 + this.rnd() * 0.6
+      if (s < score) { score = s; best = j }
+    }
+    return best
+  }
+
+  // ---------------------------------------------------------------- vista y refugios
+
+  /** Dos soldados se ven si nada grande (muros, rocas, lomas) se cruza entre sus cabezas. */
+  private look(i: number, t: number): boolean {
+    const dx = this.x[t] - this.x[i], dz = this.z[t] - this.z[i], d = Math.hypot(dx, dz)
+    if (d < 2) return true
+    const oy = this.y[i] + 1.6
+    return this.terrain.ray(this.x[i], oy, this.z[i], dx / d, dz / d, (this.y[t] + 1.5 - oy) / d, d, true) > d - 0.6
+  }
+
+  /** En formación nadie se adelanta: la tropa solo acelera cuando casi toda va por el camino. */
+  private pacing() {
+    if (!this.terrain.roads.length) return
+    const on = new Float32Array(this.loose.length), all = new Float32Array(this.loose.length)
+    for (let i = 0; i < this.n; i++) {
+      if (this.state[i] !== St.Fight) continue
+      all[this.squad[i]]++
+      if (this.terrain.onRoad(this.x[i], this.z[i])) on[this.squad[i]]++
+    }
+    for (let q = 0; q < on.length; q++) this.march[q] = on[q] >= all[q] * 0.85 ? ROAD : 1
+  }
+
+  private countGuests() {
+    this.guests.clear()
+    for (let i = 0; i < this.n; i++) {
+      const p = this.cover[i]
+      if (!p) continue
+      if (p.down || this.state[i] >= St.Wounded || this.mount[i]) { this.cover[i] = null; continue }
+      const g = this.guests.get(p) ?? [0, 0]
+      g[this.corner[i] > 0 ? 1 : 0]++
+      this.guests.set(p, g)
+    }
+  }
+
+  /**
+   * Punto junto a la esquina del refugio respecto a un enemigo: asomado (`out`) o a cubierto.
+   * Se recalcula siempre, así que el soldado va girando alrededor según se mueve el enemigo.
+   */
+  private nook(i: number, p: Prop, s: number, t: number, out: boolean): [number, number] {
+    let ex = this.x[t] - p.x, ez = this.z[t] - p.z
+    const l = Math.hypot(ex, ez) || 1
+    ex /= l; ez /= l
+    const qx = -ez * s, qz = ex * s
+    const wide = p.r || p.hw * Math.abs(qx) + p.hd * Math.abs(qz), deep = p.r || p.hw * Math.abs(ex) + p.hd * Math.abs(ez)
+    const row = (i % 3) * 0.85
+    const a = out ? wide + 0.6 + row : wide - 0.5 - row * 0.5, b = out ? Math.min(deep, 1) : deep + 0.6 + row
+    return [p.x + qx * a - ex * b, p.z + qz * a - ez * b]
+  }
+
+  private findCover(i: number, t: number, reach: number, away: boolean): boolean {
+    const x = this.x[i], z = this.z[i], dt = Math.hypot(this.x[t] - x, this.z[t] - z)
+    let best = Infinity
+    for (const p of this.terrain.shelters(x, z, reach)) for (const s of [-1, 1]) {
+      if ((this.guests.get(p)?.[s > 0 ? 1 : 0] ?? 0) >= (p.kind === 'house' ? 8 : 3)) continue
+      const [hx, hz] = this.nook(i, p, s, t, false), d = Math.hypot(hx - x, hz - z)
+      if (d > reach || d >= best || Math.abs(hx) > HALF_X - 1 || Math.abs(hz) > HALF_Z - 1) continue
+      const far = Math.hypot(this.x[t] - hx, this.z[t] - hz)
+      // Quien huye no se esconde hacia el enemigo; quien dispara no se sale de su alcance.
+      if (away ? far < dt : far > WEAPONS[this.weapon[i]].range * 0.95 && WEAPONS[this.weapon[i]].kind !== 'melee') continue
+      best = d
+      this.cover[i] = p; this.corner[i] = s
+    }
+    if (best === Infinity) return false
+    const g = this.guests.get(this.cover[i]!) ?? [0, 0]
+    g[this.corner[i] > 0 ? 1 : 0]++
+    this.guests.set(this.cover[i]!, g)
+    return true
+  }
+
+  /** Decide si conviene refugiarse. Se llama de vez en cuando, no en cada paso. */
+  private plan(i: number, t: number, d: number) {
+    if (this.cover[i] || this.mount[i] || this.time < this.bold[i]) return
+    const w = WEAPONS[this.weapon[i]], foe = WEAPONS[this.weapon[t]]
+    if (this.state[i] === St.Flee) {
+      if (d > 9) this.findCover(i, t, 28, true)
+    } else if (w.kind !== 'melee') {
+      // A cubierto entre disparo y disparo.
+      if (w.id !== 'canon' && this.seen[i] && d > 9 && d < w.range && foe.kind !== 'melee') this.findCover(i, t, 12, false)
+    } else if (d > 10 && d < 50) {
+      // Emboscada: los prudentes esperan a que se acerquen, sobre todo ante quien dispara o los supera.
+      const own = this.counts[this.team[i]].fight, other = this.counts[1 - this.team[i]].fight
+      const wary = foe.kind !== 'melee' ? 1.1 : other > own * 1.3 ? 0.95 : 0.6
+      if (this.brave[i] < wary && this.findCover(i, t, 9, false)) this.lurk[i] = this.time + 6 + this.rnd() * 8
+      this.bold[i] = this.time + 20 + this.rnd() * 20
+    }
+  }
+
+  /** Va a un punto concreto y se queda allí. */
+  private settleAt(i: number, x: number, z: number, speed: number): boolean {
+    const dx = x - this.x[i], dz = z - this.z[i], d = Math.hypot(dx, dz)
+    if (d < 0.35) { this.walk(i, 0, 0, 0); return true }
+    this.walk(i, dx / d, dz / d, Math.min(speed, d * 4), d)
+    return false
+  }
+
+  private leaveCover(i: number, wait: number) { this.cover[i] = null; this.bold[i] = Math.max(this.bold[i], this.time + wait) }
+
+  private unit(i: number) {
+    this.lunge[i] = Math.max(0, this.lunge[i] - DT * 4)
+    if (this.air[i]) { this.fly(i); return }
+    const s = this.state[i]
+    if (s === St.Dying) { this.timer[i] -= DT; if (this.timer[i] <= 0) this.state[i] = St.Dead; return }
+    if (s !== St.Flee && this.timer[i] > 0) { this.timer[i] -= DT; this.vx[i] = this.vz[i] = 0; return } // derribado
+    this.cool[i] -= DT
+    if (s === St.Wounded && (this.hp[i] -= DT * 0.9) <= 0) { this.drop(i, St.Dying); return }
+
+    let t = this.target[i]
+    const lost = t < 0 || this.state[t] === St.Dead
+    const every = WEAPONS[this.weapon[i]].kind === 'melee' ? 12 : 30
+    // Escalonado para repartir el coste entre fotogramas.
+    if ((lost && (this.tick + i) % 4 === 0) || (this.tick + i) % every === 0) {
+      const old = t, saw = !lost && this.look(i, t)
+      t = this.findTarget(i)
+      if (t >= 0) {
+        this.seen[i] = this.look(i, t) ? 1 : 0
+        // Mejor el que sigue a la vista que otro algo más cercano pero tapado.
+        if (!this.seen[i] && saw && this.state[old] < St.Dying) { t = old; this.seen[i] = 1 }
+        if (this.seen[i]) this.spotted[t] = this.time
+        this.plan(i, t, Math.hypot(this.x[t] - this.x[i], this.z[t] - this.z[i]))
+      }
+      this.target[i] = t
+    }
+    if (t < 0 || this.state[t] === St.Dead) { this.vx[i] = this.vz[i] = 0; return }
+
+    const dx = this.x[t] - this.x[i], dz = this.z[t] - this.z[i], d = Math.hypot(dx, dz) || 0.01
+    if (s === St.Flee) this.cornered[i] = d < (this.cornered[i] ? 5 : 3.5) && this.trapped(i, -dx / d, -dz / d) ? 1 : 0
+    if (s === St.Fight || (s === St.Flee && this.cornered[i])) this.fight(i, t, dx, dz, d)
+    else this.run(i, dx / d, dz / d, d)
+  }
+
+  /**
+   * Corrige el rumbo para rodear obstáculos. Todos son convexos y están separados,
+   * así que basta con apuntar a su borde visible por un lado y no cambiar de lado a medias.
+   */
+  private steer(i: number, dx: number, dz: number, dist: number): [number, number] {
+    const x = this.x[i], z = this.z[i], close = this.terrain.around(x, z)
+    if (!close.length) { this.around[i] = null; return [dx, dz] }
+    let gx = dx, gz = dz
+    const wide = this.girth(i), brute = this.mount[i]?.kind.id === 'elephant'
+    for (let pass = 0; pass < 2; pass++) {
+      let hit: Prop | null = null, best = Math.min(dist, LOOKAHEAD)
+      for (const p of close) if (!(brute && p.kind === 'tree') && cross(p, x, z, gx, gz, wide - 0.1) && tIn < best) { best = tIn; hit = p }
+      const prev = this.around[i]
+      if (!hit && pass === 0 && prev && !prev.down && cross(prev, x, z, dx, dz, wide - 0.1) && tIn < dist) hit = prev
+      if (!hit) { if (pass === 0) this.around[i] = null; break }
+      const cx = hit.x - x, cz = hit.z - z
+      if (hit !== prev) {
+        const c = gx * cz - gz * cx
+        this.around[i] = hit
+        if (pass === 0) this.side[i] = Math.abs(c) < 0.15 ? (i % 2 ? 1 : -1) : c > 0 ? -1 : 1
+      }
+      const s = this.side[i], mid = Math.atan2(cz, cx)
+      let turn = 0
+      if (hit.r) turn = Math.asin(Math.min(1, (hit.r + wide + 0.2) / Math.hypot(cx, cz)))
+      else for (let k = 0; k < 4; k++) {
+        const a = Math.atan2(cz + (k & 1 ? 1 : -1) * (hit.hd + wide + 0.3), cx + (k & 2 ? 1 : -1) * (hit.hw + wide + 0.3)) - mid
+        turn = Math.max(turn, Math.atan2(Math.sin(a), Math.cos(a)) * s)
+      }
+      gx = Math.cos(mid + turn * s); gz = Math.sin(mid + turn * s)
+    }
+    return [gx, gz]
+  }
+
+  /** Holgura que necesita para pasar junto a un obstáculo. */
+  private girth(i: number) { return this.bulk[i] ? Math.min(1.2, 0.3 + this.bulk[i]) : 0.4 }
+
+  private walk(i: number, dx: number, dz: number, speed: number, dist = 8) {
+    if (speed > 0) {
+      const land = this.terrain, formed = this.state[i] === St.Fight && !this.loose[this.squad[i]]
+      if (land.roads.length) {
+        if (formed) speed *= this.march[this.squad[i]]
+        else {
+          if (land.onRoad(this.x[i], this.z[i])) speed *= ROAD
+          if (dist >= 8 && !this.cover[i]) [dx, dz] = land.follow(this.x[i], this.z[i], dx, dz)
+        }
+      }
+      ;[dx, dz] = this.steer(i, dx, dz, dist)
+      // Cuesta arriba se avanza más despacio.
+      const T = this.terrain
+      for (const p of T.rubble) if (inside(p, this.x[i], this.z[i], 0.6)) { speed *= 0.5; break }
+      if (!T.flat) speed *= Math.max(0.4, Math.min(1.2, 1 - (T.height(this.x[i] + dx, this.z[i] + dz) - T.height(this.x[i], this.z[i])) * 0.9))
+    }
+    const grip = this.mount[i]?.kind.agility ?? 0.2
+    this.vx[i] += (dx * speed - this.vx[i]) * grip
+    this.vz[i] += (dz * speed - this.vz[i]) * grip
+    this.x[i] += this.vx[i] * DT; this.z[i] += this.vz[i] * DT
+    this.clamp(i)
+  }
+  private turn(i: number, h: number) {
+    const d = h - this.heading[i]
+    this.heading[i] += Math.atan2(Math.sin(d), Math.cos(d)) * (this.mount[i] ? 0.12 : 0.25)
+  }
+
+  /** ¿Tiene cortada la huida en esa dirección, por el borde del tablero o por enemigos? */
+  private trapped(i: number, ax: number, az: number): boolean {
+    const x = this.x[i], z = this.z[i]
+    if ((Math.abs(x) > HALF_X - 2.5 && ax * x > 0 && Math.abs(ax) > 0.35) || (Math.abs(z) > HALF_Z - 2.5 && az * z > 0 && Math.abs(az) > 0.35)) return true
+    let found = false
+    this.near(x, z, j => {
+      if (found || this.team[j] === this.team[i] || this.state[j] !== St.Fight) return
+      const dx = this.x[j] - x, dz = this.z[j] - z, d = Math.hypot(dx, dz)
+      if (d < 3 && dx * ax + dz * az > d * 0.5) found = true
+    })
+    return found
+  }
+
+  private run(i: number, dx: number, dz: number, d: number) {
+    const wounded = this.state[i] === St.Wounded
+    const den = this.cover[i]
+    if (den && !wounded) {
+      if (d > 5) { // escondido: recupera el aliento mientras no lo encuentren
+        const [hx, hz] = this.nook(i, den, this.corner[i], this.target[i], false)
+        if (this.settleAt(i, hx, hz, Math.max(2.2, 5.2 - this.timer[i] * 0.16))) this.timer[i] = Math.max(0, this.timer[i] - DT * 2)
+        else this.timer[i] += DT
+        this.turn(i, Math.hypot(this.vx[i], this.vz[i]) > 0.5 ? Math.atan2(this.vx[i], this.vz[i]) : Math.atan2(dx, dz))
+        return
+      }
+      this.leaveCover(i, 4)
+    }
+    let speed = 0.55
+    if (!wounded) {
+      this.timer[i] += DT // cansancio
+      speed = Math.max(2.2, 5.2 - this.timer[i] * 0.16) * ((this.mount[i]?.kind.charge ?? 5.2) / 5.2)
+    }
+    let ax = -dx, az = -dz
+    // Contra el borde se desliza por él en lugar de empujar hacia el vacío.
+    if (Math.abs(this.x[i]) > HALF_X - 2 && ax * this.x[i] > 0) { ax = 0; az = Math.sign(az || 1) }
+    if (Math.abs(this.z[i]) > HALF_Z - 2 && az * this.z[i] > 0) { az = 0; if (ax) ax = Math.sign(ax) }
+    this.walk(i, ax, az, speed)
+    this.turn(i, ax || az ? Math.atan2(ax, az) : Math.atan2(dx, dz))
+  }
+
+  private fight(i: number, t: number, dx: number, dz: number, d: number) {
+    let w = WEAPONS[this.weapon[i]]
+    const nx = dx / d, nz = dz / d
+    const m = this.mount[i], swift = Math.hypot(this.vx[i], this.vz[i])
+    // Un animal lanzado mira hacia donde corre.
+    this.turn(i, m && swift > 1.5 ? Math.atan2(this.vx[i], this.vz[i]) : Math.atan2(dx, dz))
+    // Hueco real entre los cuerpos, descontando lo que abultan las monturas.
+    const gap = Math.max(0.01, d - this.bulk[i] - this.bulk[t])
+    const close = w.kind !== 'melee' && gap < 1.6
+    // Al cargar o abrir fuego se deshace la formación.
+    if (gap < (m ? 30 : 16) || (w.kind !== 'melee' && gap < w.range)) this.loose[this.squad[i]] = 1
+    if (close) w = WEAPONS[KNIFE] // culatazo o cuchillo
+    const tooNear = w.kind === 'blast' && this.cfg.friendlyFire && d < w.radius + 2
+
+    const pace = m ? m.kind.speed : w.speed, seen = this.seen[i] === 1
+    const den = this.cover[i]
+    let posted = false
+    if (den && w.kind === 'melee') {
+      if (gap > 7 && this.time < this.lurk[i]) { // al acecho
+        const [hx, hz] = this.nook(i, den, this.corner[i], t, false)
+        this.settleAt(i, hx, hz, pace * 1.3)
+        return
+      }
+      this.leaveCover(i, 15)
+      if (gap <= 9) this.ambush[i] = 1
+    } else if (den) {
+      if (gap < 6 || d > w.range) this.leaveCover(i, 5)
+      else {
+        const ready = this.cool[i] < 0.7, [hx, hz] = this.nook(i, den, this.corner[i], t, ready)
+        posted = this.settleAt(i, hx, hz, pace * 1.3)
+        if (!ready || !posted) return
+      }
+    }
+    if (posted) { /* asomado: ya está en su sitio */ }
+    else if (m && m.wheel > 0) { // se aparta para tomar carrerilla
+      m.wheel -= DT
+      this.walk(i, -nx, -nz, m.kind.charge * 0.8)
+    } else if (m?.kind.id === 'elephant' && gap < 12 && !tooNear) this.walk(i, nx, nz, m.kind.charge, d) // embiste siempre
+    else if (gap > w.range * 0.9) {
+      const rush = m ? m.kind.charge : Math.max(w.speed * 1.65, 4.2)
+      this.walk(i, nx, nz, w.kind === 'melee' && seen && gap < (m ? 38 : 16) ? rush : pace, d)
+    } else if (tooNear) this.walk(i, -nx, -nz, pace)
+    else if (this.blocked[i] === 2) this.walk(i, nx, nz, pace, d) // sin línea de visión
+    else if (this.blocked[i] && d > 6) {
+      // Un compañero tapa el tiro: avanza en diagonal hasta tener línea.
+      const side = i % 2 ? 1 : -1
+      this.walk(i, (nx + nz * side) * 0.7, (nz - nx * side) * 0.7, pace)
+    }
+    else this.walk(i, 0, 0, 0)
+    if (m?.kind.id === 'horse' && w.kind === 'melee' && !close && m.wheel <= 0) {
+      m.stall = gap < 3 && swift < 2 ? m.stall + DT : 0
+      if (m.stall > 2.5) { m.stall = 0; m.wheel = 2 + this.rnd() }
+    }
+
+    if (gap > w.range || tooNear || this.cool[i] > 0) return
+    if (w.kind === 'melee') { this.strike(i, t, w, nx, nz); return }
+    if (this.state[t] === St.Dying) return
+    const clear = this.sees(i, t)
+    if (!clear && w.siege > 50 && rayHit?.kind === 'house' && this.breach(i, w, rayHit, nx, nz)) {
+      this.spent(i, w)
+      return
+    }
+    // Sin ver al blanco no se le dispara, salvo en tiro curvo si algún compañero lo tiene localizado.
+    const direct = w.kind === 'bullet' || w.id === 'bazooka', known = this.time - this.spotted[t] < 3
+    if (posted && !clear) this.leaveCover(i, 5)
+    this.blocked[i] = !clear && (direct || !known) ? 2 : w.kind === 'bullet' && this.cfg.friendlyFire && this.friendInLine(i, nx, nz, d) ? 1 : 0
+    if (this.blocked[i]) { this.cool[i] = 0.3; return }
+
+    this.lunge[i] = 1
+    if (w.kind === 'bullet') this.shoot(i, t, w, d)
+    else this.lob(i, w, dx, dz, d, this.y[t] + 0.9, this.vx[t], this.vz[t], clear)
+    this.spent(i, w)
+  }
+
+  /** Recarga y munición tras disparar. */
+  private spent(i: number, w: Weapon) {
+    if (w.burst > 1 && ++this.burst[i] < w.burst) this.cool[i] = w.burstGap
+    else { this.burst[i] = 0; this.cool[i] = this.pause(w) * (0.8 + this.rnd() * 0.4) }
+    if (--this.ammo[i] <= 0) this.weapon[i] = KNIFE
+  }
+
+  private strike(i: number, t: number, w: Weapon, nx: number, nz: number) {
+    this.cool[i] = w.cooldown * (0.8 + this.rnd() * 0.4)
+    this.lunge[i] = 1
+    // Golpear desde arriba da ventaja.
+    const high = Math.max(0.7, Math.min(1.25, 1 + (this.y[i] - this.y[t]) * 0.2))
+    // Por la espalda, o saltando desde un escondite, no hay defensa posible.
+    const behind = Math.sin(this.heading[t]) * nx + Math.cos(this.heading[t]) * nz > 0.5
+    const surprise = this.state[t] === St.Fight && !this.mount[t] && (behind || this.ambush[i] === 1)
+    if (surprise) this.surprises++
+    this.ambush[i] = 0
+    if (surprise || this.rnd() < w.hit * high || this.state[t] >= St.Wounded)
+      this.hurt(t, w.damage * (this.mount[t] ? w.antiMount : 1) * (surprise ? 1.4 : 1), w.lethal, nx, nz)
+  }
+
+  private sees(i: number, t: number): boolean {
+    const dx = this.x[t] - this.x[i], dz = this.z[t] - this.z[i], d = Math.hypot(dx, dz) || 1, ux = dx / d, uz = dz / d
+    const oy = this.y[i] + 1.4
+    if (this.terrain.solidAt(this.x[i], oy, this.z[i])) return false // apretado contra la pared, no dispara a través
+    return this.terrain.ray(this.x[i], oy, this.z[i], ux, uz, (this.y[t] + 1.1 - oy) / d, d) > d - 0.6
+  }
+
+  private friendInLine(i: number, ux: number, uz: number, d: number): boolean {
+    if (this.mount[i]) return false // dispara por encima de la infantería
+    let found = false
+    for (let s = CELL; s < d && !found; s += CELL)
+      this.near(this.x[i] + ux * s, this.z[i] + uz * s, j => {
+        if (this.team[j] !== this.team[i] || this.state[j] === St.Dying) return
+        const rx = this.x[j] - this.x[i], rz = this.z[j] - this.z[i], along = rx * ux + rz * uz
+        if (along > 6.5 && along < d && Math.abs(rx * uz - rz * ux) < 0.6 + along * 0.02) found = true
+      })
+    return found
+  }
+
+  /** Bala: línea recta con dispersión; hiere al primer cuerpo que encuentra. */
+  private shoot(i: number, t: number, w: Weapon, d: number) {
+    const oy = this.y[i] + 1.4, ty = this.y[t] + (this.state[t] === St.Wounded ? 0.8 : 1.1)
+    const a = Math.atan2(this.x[t] - this.x[i], this.z[t] - this.z[i]) + this.gauss() * w.spread
+    const slope = (ty - oy) / d + this.gauss() * w.spread
+    const ux = Math.sin(a), uz = Math.cos(a), ox = this.x[i], oz = this.z[i]
+    let end = this.terrain.ray(ox, oy, oz, ux, uz, slope, w.range * 1.4)
+    let hit = -1, low = false
+    for (let s = 0; s < end; s += CELL) {
+      const cx = ox + ux * s, cz = oz + uz * s
+      if (Math.abs(cx) > HALF_X + CELL || Math.abs(cz) > HALF_Z + CELL) break
+      this.near(cx, cz, j => {
+        if (j === i) return
+        const rx = this.x[j] - ox, rz = this.z[j] - oz, along = rx * ux + rz * uz
+        if (along < 0.3 || along > end) return
+        if (this.team[j] === this.team[i] && (!this.cfg.friendlyFire || along < 7)) return // tira entre los huecos de su fila
+        if (Math.abs(rx * uz - rz * ux) > 0.38 + this.bulk[j] * 0.8) return
+        const h = oy + slope * along - this.y[j]
+        if (h < -this.seat[j] || h > (this.state[j] === St.Dying ? 0.4 : 1.8)) return
+        end = along; hit = j; low = h < 0
+      })
+    }
+    if (hit >= 0) this.hurt(hit, w.damage, w.lethal, ux, uz, low ? 'beast' : 'rider')
+    this.tracers.push({ x: ox + ux, y: oy, z: oz + uz, tx: ox + ux * end, ty: oy + slope * end, tz: oz + uz * end })
+  }
+
+  /** Un edificio tapa al enemigo: la artillería dispara contra la pared para echarlo abajo. */
+  private breach(i: number, w: Weapon, p: Prop, nx: number, nz: number): boolean {
+    if (!cross(p, this.x[i], this.z[i], nx, nz, 0) || tIn < w.radius + 2 || tIn > w.range) return false
+    this.lunge[i] = 1
+    this.blocked[i] = 0
+    this.lob(i, w, nx * tIn, nz * tIn, tIn, p.y + p.h * 0.5, 0, 0, true)
+    return true
+  }
+
+  /** Proyectil con trayectoria parabólica, anticipando el movimiento del blanco. */
+  private lob(i: number, w: Weapon, dx: number, dz: number, d: number, ty: number, tvx: number, tvz: number, clear: boolean) {
+    if (this.shots >= MAX_SHOTS) return
+    const oy = this.y[i] + (w.id === 'canon' ? 1.1 : 1.6), dy = ty - oy, dx0 = dx, dz0 = dz
+    let ang = 0, v = 0
+    for (let k = 0; k < 2; k++) {
+      ang = w.arc * Math.min(1, 0.25 + (0.75 * d) / w.range)
+      if (!clear) ang = Math.max(ang, 0.98) // tiro curvo por encima de lo que estorba
+      ang = Math.max(ang, Math.atan2(dy, d) + 0.15)
+      v = launchSpeed(d, dy, ang)
+      const T = d / (v * Math.cos(ang))
+      dx = dx0 + tvx * T; dz = dz0 + tvz * T
+      d = Math.max(1, Math.hypot(dx, dz))
+    }
+    ang += this.gauss() * w.spread * 0.5
+    v *= 1 + this.gauss() * w.spread
+    const a = Math.atan2(dx, dz) + this.gauss() * w.spread
+    const k = this.shots++
+    this.sx[k] = this.x[i] + Math.sin(a) * 0.6; this.sy[k] = oy; this.sz[k] = this.z[i] + Math.cos(a) * 0.6
+    this.svx[k] = Math.sin(a) * v * Math.cos(ang); this.svy[k] = v * Math.sin(ang); this.svz[k] = Math.cos(a) * v * Math.cos(ang)
+    this.sage[k] = 0; this.steam[k] = this.team[i]; this.sweapon[k] = this.weapon[i]
+  }
+
+  private near(x: number, z: number, fn: (j: number) => void) {
+    const c0 = Math.floor((x + HALF_X) / CELL), r0 = Math.floor((z + HALF_Z) / CELL)
+    for (let r = Math.max(0, r0 - 1); r <= Math.min(ROWS - 1, r0 + 1); r++)
+      for (let c = Math.max(0, c0 - 1); c <= Math.min(COLS - 1, c0 + 1); c++)
+        for (let t = 0; t < 2; t++)
+          for (let j = this.head[t][r * COLS + c]; j >= 0; j = this.next[j]) fn(j)
+  }
+
+  // ---------------------------------------------------------------- daño
+
+  /** `part`: a qué da el golpe si va montado; sin indicar, se reparte al azar. */
+  private hurt(i: number, damage: number, lethal: number, dx: number, dz: number, part?: 'beast' | 'rider') {
+    const s = this.state[i], b = this.mount[i]
+    if (s === St.Dead) return
+    this.loose[this.squad[i]] = 1
+    if (b && part !== 'rider' && (part || this.rnd() < b.kind.cover)) { this.hurtBeast(b, damage * (0.5 + this.rnd())); return }
+    if (s === St.Dying) { this.state[i] = St.Dead; return } // rematado
+    // Cae hacia donde lo empuja el golpe.
+    this.fall[i] = Math.sin(this.heading[i]) * dx + Math.cos(this.heading[i]) * dz >= 0 ? 1 : -1
+    this.hp[i] -= damage * (0.5 + this.rnd())
+    if (this.rnd() < lethal) this.drop(i, St.Dead)
+    else if (this.hp[i] <= 0) this.drop(i, this.hp[i] < -45 || this.rnd() < 0.45 ? St.Dead : St.Dying)
+    else if (this.hp[i] < 40 && s !== St.Wounded && this.rnd() < 0.65) { this.state[i] = St.Wounded; this.timer[i] = 0.5 }
+    if (b && this.state[i] >= St.Wounded) this.unseat(i)
+  }
+
+  private hurtBeast(b: Beast, damage: number) {
+    if (b.dead) return
+    b.hp -= damage
+    if (b.hp <= 0) b.dead = true
+    if (b.rider >= 0 && b.hp <= b.kind.hp * b.kind.panic) this.unseat(b.rider)
+  }
+
+  /** El jinete cae al suelo y el animal queda suelto. */
+  private unseat(i: number) {
+    const b = this.mount[i]!
+    this.mount[i] = null
+    b.aim = b.heading
+    b.rider = -1; b.vx = this.vx[i]; b.vz = this.vz[i]
+    b.panic = b.kind.id === 'elephant' ? 12 : 7
+    this.seat[i] = this.bulk[i] = 0
+    this.air[i] = 1; this.vy[i] = 2.5
+    this.vx[i] = this.vx[i] * 0.4 + Math.cos(b.heading) * 1.5 * b.side
+    this.vz[i] = this.vz[i] * 0.4 - Math.sin(b.heading) * 1.5 * b.side
+    this.spin[i] = (this.rnd() * 4 + 2) * b.side
+  }
+
+  // ---------------------------------------------------------------- monturas
+
+  private beast(b: Beast) {
+    b.px = b.x; b.py = b.y; b.pz = b.z; b.proll = b.roll
+    const T = this.terrain
+    if (b.rider >= 0) {
+      const i = b.rider
+      b.x = this.x[i]; b.z = this.z[i]; b.vx = this.vx[i]; b.vz = this.vz[i]; b.heading = this.heading[i]
+      b.y = this.y[i] - this.seat[i]
+    } else if (b.dead) {
+      b.roll += ((Math.PI / 2) * b.side - b.roll) * 0.13
+      b.vy -= G * DT
+      b.x += b.vx * DT; b.y += b.vy * DT; b.z += b.vz * DT
+      this.fence(b)
+      const floor = T.height(b.x, b.z)
+      if (b.y <= floor) { b.y = floor; b.vy = 0; b.vx *= 0.85; b.vz *= 0.85 }
+      return
+    } else {
+      // Suelto: corre sin rumbo hasta calmarse. El elefante, además, arrolla a quien pille.
+      const run = b.panic > 0 ? b.kind.charge * 0.85 : 0
+      b.panic -= DT
+      if (run) {
+        if (this.rnd() < DT / 2) b.aim += this.rnd() * 1.2 - 0.6 // cambia de idea cada par de segundos
+        if (this.room(b, b.aim, this.terrain.around(b.x, b.z)) < 4) {
+          // Va hacia donde haya más espacio, sin girarse más de lo necesario.
+          let best = -Infinity
+          for (let k = -8; k < 8; k++) {
+            const a = b.heading + (k * Math.PI) / 8, score = this.room(b, a, this.terrain.props) - Math.abs(k)
+            if (score > best) { best = score; b.aim = a }
+          }
+        }
+        const d = Math.atan2(Math.sin(b.aim - b.heading), Math.cos(b.aim - b.heading)), max = b.kind.turn * DT
+        b.heading += Math.max(-max, Math.min(max, d * 0.15))
+      }
+      b.vx += (Math.sin(b.heading) * run - b.vx) * b.kind.agility
+      b.vz += (Math.cos(b.heading) * run - b.vz) * b.kind.agility
+      b.x += b.vx * DT; b.z += b.vz * DT
+      const out = T.pushOut(b.x, b.z, Math.min(1.2, b.kind.radius), b.kind.id !== 'elephant')
+      if (out) { b.x = out.x; b.z = out.z }
+      this.fence(b)
+      b.y = T.height(b.x, b.z)
+    }
+    const v = Math.hypot(b.vx, b.vz)
+    b.gait += v * DT
+    if (b.kind.id === 'elephant') this.fellTrees(b)
+    b.cool -= DT
+    if (v >= b.kind.trampleSpeed && b.cool <= 0 && (b.rider >= 0 || b.kind.id === 'elephant')) this.trample(b, v)
+  }
+
+  /** Metros libres que tiene un animal suelto en ese rumbo, hasta 14. */
+  private room(b: Beast, a: number, props: readonly Prop[]): number {
+    const ux = Math.sin(a), uz = Math.cos(a), r = b.kind.radius
+    let free = Math.min(14, (HALF_X - r - b.x * Math.sign(ux)) / Math.max(1e-6, Math.abs(ux)), (HALF_Z - r - b.z * Math.sign(uz)) / Math.max(1e-6, Math.abs(uz)))
+    for (const p of props) {
+      if (p.down || (p.kind === 'tree' && b.kind.id === 'elephant')) continue
+      if (cross(p, b.x, b.z, ux, uz, Math.min(1.2, r)) && tIn < free) free = tIn
+    }
+    return free
+  }
+
+  private fence(b: Beast): boolean {
+    const lx = HALF_X - b.kind.radius, lz = HALF_Z - b.kind.radius
+    const x = Math.max(-lx, Math.min(lx, b.x)), z = Math.max(-lz, Math.min(lz, b.z)), hit = x !== b.x || z !== b.z
+    b.x = x; b.z = z
+    return hit
+  }
+
+  private fellTrees(b: Beast) {
+    for (const p of this.terrain.around(b.x, b.z)) {
+      if (p.kind !== 'tree' || !inside(p, b.x, b.z, 1.3)) continue
+      if (this.terrain.damage(p, Infinity, b.heading)) this.wrecks.push({ prop: p, what: 'down', h: p.h })
+    }
+  }
+
+  private trample(b: Beast, v: number) {
+    const big = b.kind.id === 'elephant', fx = Math.sin(b.heading), fz = Math.cos(b.heading), hits: number[] = []
+    this.near(b.x, b.z, j => {
+      if (j === b.rider || this.state[j] === St.Dead || this.air[j]) return
+      // Con jinete solo arrolla enemigos; desbocado, a cualquiera.
+      if (this.team[j] === b.team && (b.rider >= 0 || !this.cfg.friendlyFire)) return
+      if (!big && (this.mount[j] || this.state[j] === St.Dying || (this.state[j] !== St.Flee && this.timer[j] > 0))) return
+      const dx = this.x[j] - b.x, dz = this.z[j] - b.z, d = Math.hypot(dx, dz)
+      if (d < b.kind.radius + 0.6 + this.bulk[j] && dx * fx + dz * fz > d * 0.2) hits.push(j)
+    })
+    for (const j of hits.slice(0, big ? 4 : 1)) {
+      const facing = -Math.sin(this.heading[j]) * fx - Math.cos(this.heading[j]) * fz
+      if (!big && WEAPONS[this.weapon[j]].antiMount > 1 && this.state[j] === St.Fight && facing > 0.3 && this.rnd() < 0.9) {
+        // Se ensarta en una pica bien plantada.
+        this.lunge[j] = 1
+        this.vx[b.rider] *= 0.25; this.vz[b.rider] *= 0.25
+        b.cool = 0.5
+        this.hurtBeast(b, v * PIKE)
+        return
+      }
+      this.hurt(j, b.kind.trample * (big ? 1 : v / b.kind.charge), big ? 0.15 : 0.05, fx, fz)
+      if (big) {
+        if (this.mount[j] || this.rnd() < 0.4) continue
+        this.air[j] = 1; this.vy[j] = 2.5 + this.rnd() * 3
+        this.vx[j] = fx * 3 + (this.rnd() - 0.5) * 5; this.vz[j] = fz * 3 + (this.rnd() - 0.5) * 5
+        this.spin[j] = (this.rnd() - 0.5) * 10
+      } else {
+        if (this.state[j] === St.Fight) this.timer[j] = 0.8 + this.rnd() * 0.8 // derribado
+        this.vx[b.rider] *= 0.86; this.vz[b.rider] *= 0.86
+      }
+    }
+    if (hits.length) b.cool = big ? 0.3 : 0.1
+  }
+
+  private drop(i: number, s: St) {
+    this.state[i] = s
+    this.vx[i] = this.vz[i] = 0
+    this.timer[i] = 5 + this.rnd() * 13
+  }
+
+  private explode(x: number, y: number, z: number, w: Weapon, team: number) {
+    this.blasts.push({ x, y, z, r: w.radius })
+    for (let i = 0; i < this.n; i++) {
+      const dx = this.x[i] - x, dz = this.z[i] - z
+      if (Math.abs(dx) > w.radius || Math.abs(dz) > w.radius) continue
+      const d = Math.hypot(dx, this.y[i] - this.seat[i] - y, dz)
+      if (d > w.radius) continue
+      const dead = this.state[i] === St.Dead
+      if (!dead && this.team[i] === team && !this.cfg.friendlyFire) continue
+      const f = 1 - d / w.radius, h = Math.hypot(dx, dz) || 1
+      // Los muros y las rocas grandes protegen de la onda expansiva.
+      if (this.shielded(x, y + 0.6, z, dx / h, dz / h, h)) continue
+      const b = this.mount[i]
+      if (b) {
+        this.hurtBeast(b, w.damage * f)
+        this.hurt(i, w.damage * f * 0.5, 0, dx / h, dz / h, 'rider')
+        if (this.mount[i]) continue // el animal aguanta la sacudida
+      } else this.hurt(i, w.damage * f, 0, dx / h, dz / h)
+      const p = w.power * (0.25 + 0.75 * f) * (0.7 + this.rnd() * 0.5) * (dead ? 0.6 : 1)
+      this.vx[i] = (dx / h) * p * 0.65; this.vz[i] = (dz / h) * p * 0.65; this.vy[i] = p * 0.75
+      this.spin[i] = (this.rnd() < 0.5 ? -1 : 1) * (3 + this.rnd() * p * 0.7)
+      this.air[i] = 1
+    }
+    for (const b of this.beasts) {
+      if (b.rider >= 0) continue
+      const dx = b.x - x, dz = b.z - z, d = Math.hypot(dx, dz)
+      if (d > w.radius || (!b.dead && b.team === team && !this.cfg.friendlyFire)) continue
+      const f = 1 - d / w.radius
+      this.hurtBeast(b, w.damage * f)
+      if (!b.dead) continue
+      const p = (w.power * (0.3 + 0.7 * f) * 2.2) / Math.sqrt(b.kind.mass)
+      b.vx = (dx / (d || 1)) * p * 0.6; b.vz = (dz / (d || 1)) * p * 0.6; b.vy = p * 0.8
+    }
+    this.wreck(x, y, z, w, team)
+  }
+
+  /** Daño de una explosión a edificios y árboles, y lo que se les viene encima a los de alrededor. */
+  private wreck(x: number, y: number, z: number, w: Weapon, team: number) {
+    for (const p of this.terrain.props) {
+      if (p.down || p.kind === 'rock') continue
+      const dx = p.x - x, dz = p.z - z
+      const d = Math.hypot(Math.max(0, Math.abs(dx) - p.hw), Math.max(0, Math.abs(dz) - p.hd), Math.max(0, y - p.y - p.h))
+      if (d >= w.radius) continue
+      const h = p.h, what = this.terrain.damage(p, w.siege * (1 - d / w.radius), Math.atan2(dx, dz))
+      if (!what) continue
+      this.wrecks.push({ prop: p, what, h })
+      if (p.kind !== 'house') continue
+      for (let i = 0; i < this.n; i++) {
+        if (!inside(p, this.x[i], this.z[i], 1.8)) continue
+        // Los cuerpos del tejado se quedan sin apoyo.
+        if (this.y[i] > p.y + 1 && !this.air[i] && !this.mount[i]) { this.air[i] = 1; this.vy[i] = 0; this.spin[i] = this.rnd() * 4 - 2 }
+        if (this.team[i] === team && !this.cfg.friendlyFire) continue
+        const ox = this.x[i] - p.x, oz = this.z[i] - p.z, l = Math.hypot(ox, oz) || 1
+        this.hurt(i, what === 'down' ? 85 : 35, 0.1, ox / l, oz / l)
+      }
+    }
+  }
+
+  private shielded(x: number, y: number, z: number, ux: number, uz: number, d: number): boolean {
+    for (const p of this.terrain.around(x, z)) if (p.kind !== 'tree' && y < p.y + p.h && cross(p, x, z, ux, uz, 0) && tIn < d) return true
+    return false
+  }
+
+  private fly(i: number) {
+    this.vy[i] -= G * DT
+    this.x[i] += this.vx[i] * DT; this.y[i] += this.vy[i] * DT; this.z[i] += this.vz[i] * DT
+    this.clamp(i)
+    this.tilt[i] += this.spin[i] * DT
+    let floor = this.terrain.height(this.x[i], this.z[i])
+    for (const p of this.terrain.around(this.x[i], this.z[i])) {
+      if (p.kind === 'tree' || !inside(p, this.x[i], this.z[i], 0)) continue
+      const top = p.y + topAt(p, this.x[i], this.z[i])
+      if (this.y[i] < top - 0.7) { // choca contra la pared
+        const out = this.terrain.pushOut(this.x[i], this.z[i], 0.4)!
+        this.x[i] = out.x; this.z[i] = out.z
+        this.vx[i] *= -0.3; this.vz[i] *= -0.3
+      } else if (this.y[i] <= top && this.vy[i] <= 0) {
+        if (this.state[i] >= St.Dying) floor = top
+        else { // los vivos no se quedan en el tejado: ruedan y caen
+          const dx = this.x[i] - p.x, dz = this.z[i] - p.z, d = Math.hypot(dx, dz) || 1
+          this.y[i] = top; this.vy[i] = 2; this.vx[i] = (dx / d) * 3.5; this.vz[i] = (dz / d) * 3.5
+          return
+        }
+      }
+    }
+    if (this.y[i] > floor || this.vy[i] > 0) return
+    this.y[i] = floor
+    const impact = -this.vy[i]
+    this.tilt[i] = Math.atan2(Math.sin(this.tilt[i]), Math.cos(this.tilt[i]))
+    this.fall[i] = this.tilt[i] < 0 ? -1 : 1
+    this.air[i] = 0; this.vy[i] = 0
+    this.vx[i] = this.vz[i] = 0
+    if (this.state[i] < St.Dying) {
+      if (impact > 6) this.hurt(i, (impact - 6) * 7, 0, 0, 0)
+      if (this.state[i] < St.Dying) this.timer[i] = this.state[i] === St.Flee ? 0 : 0.8 + this.rnd()
+    }
+  }
+
+  /** El borde del tablero es un muro invisible, también para quien sale volando. */
+  private clamp(i: number) {
+    const e = EDGE + this.bulk[i], lx = HALF_X - e, lz = HALF_Z - e
+    if (Math.abs(this.x[i]) > lx) { this.x[i] = Math.sign(this.x[i]) * lx; this.vx[i] *= -0.3 }
+    if (Math.abs(this.z[i]) > lz) { this.z[i] = Math.sign(this.z[i]) * lz; this.vz[i] *= -0.3 }
+  }
+
+  private separate() {
+    for (let i = 0; i < this.n; i++) {
+      if (this.state[i] >= St.Dying || this.air[i]) continue
+      const xi = this.x[i], zi = this.z[i]
+      let mx = 0, mz = 0
+      const own = 0.8 + this.bulk[i], mass = this.mount[i]?.kind.mass ?? 1
+      this.near(xi, zi, j => {
+        if (j === i || this.state[j] >= St.Dying || this.air[j]) return
+        const dx = xi - this.x[j], dz = zi - this.z[j], d2 = dx * dx + dz * dz
+        const room = own + this.bulk[j]
+        if (d2 > room * room) return
+        const d = Math.sqrt(d2)
+        if (d < 0.001) { mx += this.rnd() - 0.5; mz += this.rnd() - 0.5; return }
+        const other = this.mount[j]?.kind.mass ?? 1, push = ((room - d) / d) * (other / (mass + other))
+        mx += dx * push; mz += dz * push
+      })
+      const m = Math.hypot(mx, mz), k = m > 0.2 ? 0.2 / m : 1
+      this.x[i] += mx * k; this.z[i] += mz * k
+      const out = this.terrain.pushOut(this.x[i], this.z[i], this.girth(i), this.mount[i]?.kind.id !== 'elephant')
+      if (out) { this.x[i] = out.x; this.z[i] = out.z }
+      this.clamp(i)
+      this.y[i] = this.terrain.height(this.x[i], this.z[i]) + this.seat[i]
+    }
+  }
+
+  private pose(i: number) {
+    if (this.air[i]) return
+    const s = this.state[i], down = s >= St.Dying || (s !== St.Flee && this.timer[i] > 0 && s !== St.Wounded)
+    const goal = down ? (Math.PI / 2) * this.fall[i] : s === St.Wounded ? 0.5 : s === St.Flee && !this.cornered[i] ? 0.18 : 0
+    this.tilt[i] += (goal - this.tilt[i]) * (down ? 0.22 : 0.14)
+  }
+
+  // ---------------------------------------------------------------- proyectiles
+
+  private moveShots() {
+    const SUB = 3, h = DT / SUB
+    for (let k = this.shots - 1; k >= 0; k--) {
+      const w = WEAPONS[this.sweapon[k]]
+      let gone = false
+      for (let s = 0; s < SUB && !gone; s++) {
+        this.svy[k] -= G * h
+        this.sx[k] += this.svx[k] * h; this.sy[k] += this.svy[k] * h; this.sz[k] += this.svz[k] * h
+        this.sage[k] += h
+        const x = this.sx[k], y = this.sy[k], z = this.sz[k]
+        const inBoard = Math.abs(x) < HALF_X && Math.abs(z) < HALF_Z
+        const soil = inBoard ? this.terrain.height(x, z) : 0
+        let hit = -1
+        if (inBoard && y < soil + 6) {
+          let best = 0.5
+          this.near(x, z, j => {
+            if (this.team[j] === this.steam[k] && (!this.cfg.friendlyFire || this.sage[k] < 0.35)) return
+            const top = this.state[j] === St.Dying ? 0.4 : 1.85
+            if (y < this.y[j] - this.seat[j] || y > this.y[j] + top) return
+            const d = Math.hypot(this.x[j] - x, this.z[j] - z) - this.bulk[j]
+            if (d < best) { best = d; hit = j }
+          })
+        }
+        const ground = inBoard && y <= soil
+        const wall = inBoard && !!this.terrain.solidAt(x, y, z)
+        if (hit >= 0 || ground || wall) {
+          gone = true
+          if (w.kind === 'blast') {
+            // Estalla justo delante de la pared, no dentro de ella.
+            const b = wall ? h * 1.5 : 0
+            this.explode(x - this.svx[k] * b, Math.max(soil, y), z - this.svz[k] * b, w, this.steam[k])
+          }
+          else if (hit >= 0) {
+            const v = Math.hypot(this.svx[k], this.svz[k]) || 1
+            this.hurt(hit, w.damage, w.lethal, this.svx[k] / v, this.svz[k] / v, y < this.y[hit] ? 'beast' : 'rider')
+          } else this.stuck.push({ x, y: ground ? soil : y, z, vx: this.svx[k], vy: this.svy[k], vz: this.svz[k], weapon: this.sweapon[k] })
+        } else if (y < -60) gone = true
+      }
+      if (gone) this.removeShot(k)
+    }
+  }
+
+  private removeShot(k: number) {
+    const l = --this.shots
+    for (const a of [this.sx, this.sy, this.sz, this.svx, this.svy, this.svz, this.sage, this.steam, this.sweapon]) a[k] = a[l]
+  }
+}
