@@ -3,7 +3,7 @@ import { BASE, BOARD } from '../sim/board'
 import type { Rect } from '../sim/formation'
 import { DT, St, type Sim, type Wreck } from '../sim/sim'
 import { FLAT, Terrain, type Point } from '../sim/terrain'
-import { WEAPONS } from '../sim/weapons'
+import { KNIFE, WEAPONS } from '../sim/weapons'
 import { drawBeasts, MAX_PARTS } from './beasts'
 import { Land } from './land'
 
@@ -28,7 +28,7 @@ export class View {
   readonly renderer: THREE.WebGLRenderer
   readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 600)
   private readonly scene = new THREE.Scene()
-  private readonly beasts; private readonly bodies; private readonly arms; private readonly shots
+  private readonly beasts; private readonly bodies; private readonly arms; private readonly shields; private readonly shots
   private readonly stuck; private readonly bits; private readonly tracers; private readonly blasts
   private readonly outline: THREE.LineLoop
   private readonly trace = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x000000, depthTest: false }))
@@ -86,6 +86,8 @@ export class View {
     this.bodies.receiveShadow = true
     this.bodies.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_UNITS * 3), 3)
     this.arms = make(box, dark(), MAX_UNITS, true)
+    this.shields = make(box, new THREE.MeshLambertMaterial(), MAX_UNITS, true)
+    this.shields.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_UNITS * 3), 3)
     this.beasts = make(box, new THREE.MeshLambertMaterial(), MAX_PARTS, true)
     this.beasts.receiveShadow = true
     this.beasts.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTS * 3), 3)
@@ -378,7 +380,9 @@ export class View {
   private drawUnits(sim: Sim, a: number) {
     const m = this.bodies.instanceMatrix.array as Float32Array, g = this.arms.instanceMatrix.array as Float32Array
     const col = this.bodies.instanceColor!.array as Float32Array
+    const e = this.shields.instanceMatrix.array as Float32Array, tint = this.shields.instanceColor!.array as Float32Array
     const n = Math.min(sim.n, MAX_UNITS), time = sim.time
+    let guards = 0
     for (let i = 0; i < n; i++) {
       const s = sim.state[i], w = WEAPONS[sim.weapon[i]]
       const x = sim.px[i] + (sim.x[i] - sim.px[i]) * a, z = sim.pz[i] + (sim.z[i] - sim.pz[i]) * a
@@ -393,7 +397,8 @@ export class View {
         const b = sim.mount[i]
         if (b) y += Math.abs(Math.sin(b.gait * (b.kind.id === 'horse' ? 0.8 : 0.55))) * 0.14 * v
         else y += Math.abs(Math.sin(time * (s === St.Wounded ? 4 : 9) + i)) * 0.16 * v
-        if (w.kind === 'melee') tilt += sim.lunge[i] * 0.22
+        if (sim.mate[i] >= 0) tilt += sim.lunge[i] * 0.1
+        else if (w.kind === 'melee') tilt += sim.lunge[i] * 0.22
         else tilt -= sim.lunge[i] * 0.08
       }
       if (!flying && !this.terrain.flat && Math.abs(tilt) > 0.8) { // tumbado: se amolda a la cuesta
@@ -411,8 +416,22 @@ export class View {
       const k = s === St.Dead ? 0.62 : s === St.Dying ? 0.4 : s === St.Wounded ? 0.2 : 0, q = s === St.Dead ? 0.3 : 0.45
       col[o] = base.r + (q - base.r) * k; col[o + 1] = base.g + (q - base.g) * k; col[o + 2] = base.b + (q - base.b) * k
 
-      const [ww, wh, wl] = w.size
+      // En un duelo, quien lleva un arma de tiro empuña el cuchillo.
+      const duel = sim.mate[i] >= 0 && !flying && s < St.Dying, [ww, wh, wl] = duel && w.kind !== 'melee' ? WEAPONS[KNIFE].size : w.size
       const sy = Math.sin(yaw), cyw = Math.cos(yaw)
+      if (sim.shield[i]) {
+        const fallen = s >= St.Dying && !flying, lx = -0.27, ly = 0.08 + (duel ? sim.lunge[i] * 0.12 : 0), lz = 0.34
+        const py = ly * c - lz * sn, pz = ly * sn + lz * c, k = guards * 3
+        if (fallen) put(e, guards++, x - cyw * 0.75, y + 0.07, z + sy * 0.75, yaw + (i % 5) * 0.5, Math.PI / 2, 0.6, 0.85, 0.09)
+        else put(e, guards++, x + lx * cyw + pz * sy, cy + py, z - lx * sy + pz * cyw, yaw, tilt, 0.6, 0.85, 0.09)
+        for (let j = 0; j < 3; j++) tint[k + j] = col[o + j] * 0.6 + (fallen ? 0.12 : 0.3)
+      }
+      if (duel && w.id !== 'pica') { // esgrima: el arma va de un lado a otro y se cruza con la del rival en cada lance
+        const side = sim.bout[i] & 1 ? 1 : -1, hit = sim.lunge[i]
+        const turn = yaw + side * (0.7 - hit * 0.5) + Math.sin(time * 5 + i) * 0.1, up = -0.55 + hit * 0.2, reach = wl * 0.4 * Math.cos(up)
+        put(g, i, x + 0.3 * cyw + 0.32 * sy + Math.sin(turn) * reach, cy + 0.12 - Math.sin(up) * wl * 0.4, z - 0.3 * sy + 0.32 * cyw + Math.cos(turn) * reach, turn, up, ww, wh, wl)
+        continue
+      }
       if (w.id === 'canon') { // pieza apoyada en el suelo, delante del artillero
         const f = 1.7 - sim.lunge[i] * 0.5
         put(g, i, x + sy * f, this.terrain.height(x + sy * f, z + cyw * f) + 0.75, z + cyw * f, yaw, -0.18, ww, wh, wl)
@@ -424,12 +443,13 @@ export class View {
       }
       // Mano derecha, en coordenadas del cuerpo.
       const long = w.id === 'pica', bow = w.id === 'arco'
-      const lx = bow ? 0 : 0.4, ly = w.id === 'bazooka' ? 0.65 : 0.2, lz = (bow ? 0.45 : long ? 1 : wl * 0.35) + (w.kind === 'melee' ? sim.lunge[i] * 0.5 : 0)
+      const lx = bow ? 0 : 0.4, ly = w.id === 'bazooka' ? 0.65 : 0.2, lz = (bow ? 0.45 : long ? (duel ? 0.45 : 1) : wl * 0.35) + (w.kind === 'melee' ? sim.lunge[i] * 0.5 : 0)
       const py = ly * c - lz * sn, pz = ly * sn + lz * c
       const raise = w.kind !== 'melee' || long ? 0 : -0.9 + sim.lunge[i] * 1.3
       put(g, i, x + lx * cyw + pz * sy, Math.max(y + 0.06, cy + py), z - lx * sy + pz * cyw, yaw, tilt + raise, ww, wh, wl)
     }
-    this.commit(this.bodies, n); this.commit(this.arms, n)
+    this.commit(this.bodies, n); this.commit(this.arms, n); this.commit(this.shields, guards)
+    this.shields.instanceColor!.needsUpdate = true
     this.bodies.instanceColor!.needsUpdate = true
   }
 }

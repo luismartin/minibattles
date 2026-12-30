@@ -8,7 +8,7 @@ Es un prototipo con [Three.js](https://threejs.org) y TypeScript. Si convence, l
 
 ## Qué se puede hacer
 
-- **Ejércitos:** hasta 2000 soldados por bando, a pie, a caballo o en elefante, con armas que van de los puños a los cañones. Se colocan dibujando un rectángulo o al azar.
+- **Ejércitos:** hasta 2000 soldados por bando, a pie, a caballo o en elefante, con armas que van de los puños a los cañones y escudo para quien tenga una mano libre. Se colocan dibujando un rectángulo o al azar.
 - **Terreno:** relieve, bosques, rocas, aldeas y caminos dibujados a mano, en tres tamaños de tablero.
 - **Reglas:** daño amigo, cuándo empieza a huir un ejército y cadencia de cada arma a distancia.
 - **Batalla:** pausa, velocidad de ¼× a 4×, encuadre de los ejércitos y pantalla completa.
@@ -33,6 +33,7 @@ npm run dev
 El juego queda en http://localhost:5188.
 
 - `npm test`: todas las reglas del juego, la interfaz y el rendimiento
+- `npm run medir`: juega miles de batallas sin dibujo y resume quién gana y quién queda en pie; sirve para equilibrar
 - `npm run build`: versión para publicar, en `dist/`
 
 ## Reglas del juego
@@ -49,5 +50,6 @@ Están en [REGLAS.md](REGLAS.md), cada una con sus pruebas. Una regla nueva se a
 - `src/view/`: dibujo con Three.js, cámara y controles.
 - `src/main.ts`: editor y bucle principal.
 - `test/`: pruebas de la simulación y de la interfaz.
+- `tools/`: el medidor de equilibrio.
 
 La simulación avanza a paso fijo de 1/30 s y el dibujo interpola entre pasos. 1 unidad = 1 metro. Los alcances están comprimidos para caber en el tablero normal, de 120 × 90 m.

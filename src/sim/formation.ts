@@ -2,7 +2,7 @@ import { BOARD, HALF_X, HALF_Z } from './board'
 import { mountInfo, type MountId } from './mounts'
 
 export interface Rect { x0: number; z0: number; x1: number; z1: number }
-export interface Squad { id: number; team: 0 | 1; weapon: string; count: number; rect: Rect; mount?: MountId }
+export interface Squad { id: number; team: 0 | 1; weapon: string; count: number; rect: Rect; mount?: MountId; shield?: boolean }
 
 const MARGIN = 0.6
 

@@ -1,0 +1,63 @@
+/** Una partida sin dibujo, para medir el equilibrio. La lanza por miles `tools/medir.mjs`. */
+import { BOARD, setBoard } from '../src/sim/board'
+import { randomLayout, type Squad } from '../src/sim/formation'
+import { Sim, St } from '../src/sim/sim'
+import { Terrain } from '../src/sim/terrain'
+
+type Troop = [weapon: string, count: number, mount?: 'horse' | 'elephant', shield?: boolean]
+/** Ejércitos: lo que lleva cada bando, de la primera fila a la última. */
+export const ARMIES: Record<string, [Troop[], Troop[]]> = (() => {
+  const same = (...t: Troop[]): [Troop[], Troop[]] => [t, t]
+  return {
+    'ejemplo 300 espadas + 100 arcos': same(['espada', 300], ['arco', 100]),
+    'pequeño 60 espadas + 20 arcos': same(['espada', 60], ['arco', 20]),
+    'grande 900 espadas + 300 arcos': same(['espada', 900], ['arco', 300]),
+    'mitad 200 espadas + 200 arcos': same(['espada', 200], ['arco', 200]),
+    'variado 100 picas + 150 espadas + 50 garrotes + 100 arcos': same(['pica', 100], ['espada', 150], ['garrote', 50], ['arco', 100]),
+    'con caballos 200 espadas + 80 jinetes + 100 arcos': same(['espada', 200], ['espada', 80, 'horse'], ['arco', 100]),
+    'con escudos 300 espadas + 100 arcos': same(['espada', 300, undefined, true], ['arco', 100]),
+    'duelo 200 espadas / 200 arcos': [[['espada', 200]], [['arco', 200]]],
+    'duelo 200 espadas con escudo / 200 arcos': [[['espada', 200, undefined, true]], [['arco', 200]]],
+    'duelo 200 picas / 200 arcos': [[['pica', 200]], [['arco', 200]]],
+    'duelo 200 espadas con escudo / 200 espadas': [[['espada', 200, undefined, true]], [['espada', 200]]],
+    'duelo 200 espadas / 200 garrotes': [[['espada', 200]], [['garrote', 200]]],
+    'duelo 200 espadas / 200 picas': [[['espada', 200]], [['pica', 200]]],
+    'carga 100 jinetes / 100 espadas': [[['espada', 100, 'horse']], [['espada', 100]]],
+    'carga 100 jinetes / 200 espadas': [[['espada', 100, 'horse']], [['espada', 200]]],
+    'carga 100 jinetes / 200 espadas con escudo': [[['espada', 100, 'horse']], [['espada', 200, undefined, true]]],
+    'carga 100 jinetes / 200 garrotes': [[['espada', 100, 'horse']], [['garrote', 200]]],
+    'carga 100 jinetes / 200 puños': [[['espada', 100, 'horse']], [['punos', 200]]],
+    'carga 100 jinetes / 100 picas': [[['espada', 100, 'horse']], [['pica', 100]]],
+    'carga 100 jinetes / 200 picas': [[['espada', 100, 'horse']], [['pica', 200]]],
+    'duelo 80 jinetes / 200 arcos': [[['espada', 80, 'horse']], [['arco', 200]]],
+  }
+})()
+export const LANDS: Record<string, [number, number, number, number]> = {
+  Llanura: [0, 0, 0, 0], Colinas: [0.65, 18, 8, 0], Bosque: [0.25, 110, 6, 0], Pedregal: [0.45, 4, 36, 0], Aldea: [0.15, 16, 3, 10], Montaña: [1, 30, 16, 1],
+}
+
+export function play(army: string, land: string, scale: number, seed: number) {
+  setBoard(scale)
+  const [relief, trees, rocks, houses] = LANDS[land], a = scale * scale
+  const terrain = new Terrain({ seed: seed * 17 + 3, relief, trees: Math.round(trees * a), rocks: Math.round(rocks * a), houses: Math.round(houses * a) })
+  let id = 0
+  let squads = ARMIES[army].flatMap((troops, team) => troops.map(([weapon, count, mount, shield], row): Squad => {
+    const x = (20 + row * 11) * scale, s = team ? 1 : -1, d = Math.min(BOARD.depth / 2 - 3, 12 + count / 14)
+    return { id: id++, team: team as 0 | 1, weapon, count, mount, shield, rect: { x0: Math.min(s * x, s * (x + 8)), x1: Math.max(s * x, s * (x + 8)), z0: -d, z1: d } } as Squad
+  }))
+  let r = seed
+  // La mitad de las partidas, en líneas enfrentadas; la otra mitad, colocadas al azar.
+  if (seed % 2) squads = randomLayout(squads, () => (r = (r * 16807) % 2147483647) / 2147483647)
+  const s = new Sim({ squads, terrain, friendlyFire: seed % 4 < 2, fleeRatio: 2, seed, pauses: process.env.ARCO ? { arco: +process.env.ARCO } : undefined })
+  // Bajas (dejar de luchar) por proyectil y cuerpo a cuerpo.
+  const u = s as unknown as { hurt(...a: unknown[]): void }, hurt = u.hurt.bind(s), downs = { shot: 0, hand: 0 }
+  u.hurt = (...h) => { const i = h[0] as number, was = s.state[i]; hurt(...h); if (was < St.Wounded && s.state[i] >= St.Wounded) downs[h[5] ? 'shot' : 'hand']++ }
+  while (s.winner < 0 && s.time < 900) { s.step(); s.tracers.length = s.stuck.length = s.blasts.length = s.wrecks.length = 0 }
+  const start: Record<string, number> = {}, left: Record<string, number> = {}
+  for (let i = 0; i < s.n; i++) {
+    const q = squads[s.squad[i]], k = q.weapon === 'arco' ? 'arcos' : 'resto'
+    start[k] = (start[k] ?? 0) + 1
+    if (s.state[i] <= St.Flee) left[k] = (left[k] ?? 0) + 1
+  }
+  return { army, land, scale, seed, winner: s.winner, time: Math.round(s.time), start, left, downs }
+}

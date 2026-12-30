@@ -42,6 +42,9 @@ input[type='color'] { width: 38px; height: 30px; padding: 2px; border: 1px solid
 .squad select, .squad input { width: 100%; min-width: 0; }
 .squad select { grid-column: span 2; padding: 0 8px; }
 .squad button { padding: 0 10px; }
+.squad .check { grid-column: 1 / -1; }
+.squad .check input { width: 18px; }
+.squad .check:has(:disabled) { opacity: 0.45; cursor: default; }
 .squad button:first-of-type { grid-column: span 2; }
 .squad input { text-align: right; font-variant-numeric: tabular-nums; }
 .add { width: 100%; margin-top: 10px; }

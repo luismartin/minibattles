@@ -40,7 +40,23 @@ Todo lo que se ha pedido para Minibattles. Cada regla tiene al menos una prueba 
 - **R28** Los arcos disparan a un ritmo pausado por defecto, y ese ritmo se puede regular.
 - **R41** La cadencia de todas las armas de disparo o lanzamiento (lanzas, fusiles, metralletas, granadas, bazookas, cañones...) se regula igual que la de los arcos.
 
+## Cuerpo a cuerpo
+
+- **R44** Los soldados a pie se baten por parejas, a distancia de arma y cruzándolas durante un rato, nunca cuerpo contra cuerpo.
+- **R45** Quién gana un duelo depende de la eficacia del arma, el terreno, la moral y las heridas, con algo de azar.
+- **R46** En la refriega no se apelotonan: a un soldado lo acosan dos como mucho, y los demás esperan turno o buscan hueco.
+- **R47** Se puede dar escudo a las tropas con una mano libre. De frente aumenta mucho la defensa, en duelos y ante proyectiles; por la espalda no protege.
+
+## Arqueros
+
+- **R48** Los arqueros no dominan: en ejércitos mixtos no suelen quedar solo ellos. Las flechas pierden fuerza con la distancia.
+- **R49** Nadie dispara a quien cruza el arma con un compañero; si eso los deja sin blancos, muchos arqueros sacan el cuchillo y acuden.
+
 ## Monturas
+
+- **R50** Una carga de caballería derriba a varios infantes en el primer choque.
+- **R51** Un jinete aventaja claramente a un infante. Lo frenan las picas y, en parte, los escudos.
+- **R52** Los elefantes derriban árboles, pero nunca destruyen ni pisan las rocas: las rodean.
 
 - **R29** Hay caballería y elefantes, dibujados con bloques y cuatro patas delgadas.
 - **R30** Los caballos y los elefantes tienen su propia vida.
@@ -54,6 +70,8 @@ Todo lo que se ha pedido para Minibattles. Cada regla tiene al menos una prueba 
 - **R34** Los soldados se parapetan.
 - **R35** Los soldados atacan por sorpresa.
 - **R36** Los que huyen se esconden si pueden.
+- **R53** Quien se esconde se queda quieto, y solo cambia de sitio si intuye que lo van a descubrir.
+- **R54** Descubierto y sin cobijo, huye; si lo tapa un edificio y no hay enemigos hacia donde va, lo rodea. Quien acechaba para atacar, si no puede rodearlo, sale a luchar.
 
 ## Vista y rendimiento
 

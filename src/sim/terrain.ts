@@ -179,8 +179,9 @@ export class Terrain {
     }
     rnd = rng(seed + 23)
     for (let n = 0; n < rocks; n++) for (let k = 0; k < 60; k++) {
-      const r = 0.8 + rnd() * rnd() * 2, x = (rnd() * 2 - 1) * (HALF_X - r - 3), z = (rnd() * 2 - 1) * (HALF_Z - r - 3), rot = rnd() * 6.28
-      if (!gap(x, z, r, r, 3) || !this.offRoad(x, z, r, r, 0.6)) continue
+      const r = 0.8 + rnd() * rnd() * 2, x = (rnd() * 2 - 1) * (HALF_X - r - 4), z = (rnd() * 2 - 1) * (HALF_Z - r - 4), rot = rnd() * 6.28
+      // Entre dos rocas cabe un elefante.
+      if (!gap(x, z, r, r, 4) || !this.offRoad(x, z, r, r, 0.6)) continue
       this.props.push(newProp({ kind: 'rock', x, z, y: this.height(x, z), h: r * (0.8 + rnd() * 0.5), r, hw: r, hd: r, rot }))
       break
     }
@@ -337,15 +338,16 @@ export class Terrain {
     return end
   }
 
-  /** Saca un punto de los obstáculos en los que se haya metido. */
-  pushOut(x: number, z: number, margin: number, trees = true): { x: number; z: number } | null {
+  /** Saca un punto de los obstáculos en los que se haya metido. `rocks`: holgura de más con las rocas. */
+  pushOut(x: number, z: number, margin: number, trees = true, rocks = 0): { x: number; z: number } | null {
     let moved = false
     for (const p of this.around(x, z)) {
-      if ((!trees && p.kind === 'tree') || !inside(p, x, z, margin)) continue
+      const m = p.kind === 'rock' ? margin + rocks : margin
+      if ((!trees && p.kind === 'tree') || !inside(p, x, z, m)) continue
       moved = true
       const dx = x - p.x, dz = z - p.z
       if (p.r) {
-        const d = Math.hypot(dx, dz), k = (p.r + margin + 0.001) / (d || 1)
+        const d = Math.hypot(dx, dz), k = (p.r + m + 0.001) / (d || 1)
         x = p.x + (d ? dx * k : k); z = p.z + dz * k
       } else if (p.hw - Math.abs(dx) < p.hd - Math.abs(dz)) x = p.x + (dx < 0 ? -1 : 1) * (p.hw + margin + 0.001)
       else z = p.z + (dz < 0 ? -1 : 1) * (p.hd + margin + 0.001)

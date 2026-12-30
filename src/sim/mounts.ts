@@ -30,8 +30,8 @@ export interface Mount {
 
 export const MOUNTS: Record<Exclude<MountId, 'foot'>, Mount> = {
   horse: {
-    id: 'horse', name: 'A caballo', hp: 190, speed: 4.2, charge: 9.5, agility: 0.06, turn: 2.4, radius: 0.75, seat: 0.75, mass: 5,
-    cover: 0.82, trampleSpeed: 4, trample: 40, panic: 0.25, gap: 2.1, max: 600,
+    id: 'horse', name: 'A caballo', hp: 220, speed: 4.2, charge: 9.5, agility: 0.06, turn: 2.4, radius: 0.75, seat: 0.75, mass: 5,
+    cover: 0.82, trampleSpeed: 3.2, trample: 52, panic: 0.25, gap: 2.1, max: 600,
   },
   elephant: {
     id: 'elephant', name: 'En elefante', hp: 1500, speed: 2, charge: 4.4, agility: 0.04, turn: 1.1, radius: 1.6, seat: 2.7, mass: 40,

@@ -143,7 +143,7 @@ describe('rendimiento', () => {
     ms.sort((a, b) => a - b)
     console.log(w, 'media', (ms.reduce((a, b) => a + b) / ms.length).toFixed(2), 'p99', ms[Math.floor(ms.length * 0.99)].toFixed(2), 'ms/paso')
     expect(ms[Math.floor(ms.length * 0.95)]).toBeLessThan(33)
-  })
+  }, 20000) // lo que se exige es el tiempo por paso; esto solo evita el tope genérico de 5 s
 })
 
 describe('terreno', () => {
@@ -413,7 +413,7 @@ describe('monturas', () => {
     }
   })
 
-  it('los elefantes derriban árboles a su paso', () => {
+  it('R52 los elefantes derriban árboles a su paso', () => {
     const terrain = new Terrain({ seed: 2, relief: 0, trees: 120, rocks: 0, houses: 0 })
     run(ride(['espada', 20, 'elephant'], ['espada', 150], { terrain }), 60)
     expect(terrain.props.filter(p => p.down).length).toBeGreaterThan(3)
@@ -609,6 +609,254 @@ describe('heridas y muerte', () => {
     }
     expect(share('espada')).toBeLessThan(0.35)
     expect(share('arco')).toBeGreaterThan(0.6)
+  })
+})
+
+describe('cuerpo a cuerpo', () => {
+  /** Muchos duelos a la vez, separados entre sí para que nadie se meta en el de otro. */
+  const duels = (a: string, b: string, extra: Partial<Squad> = {}, prepare: (s: Sim) => void = () => {}, terrain?: Terrain) => {
+    let won = 0, lost = 0, time = 0
+    for (let seed = 1; seed <= 150; seed++) {
+      const s = new Sim({ squads: [{ ...squad(0, a, 1), ...extra }, squad(1, b, 1)], friendlyFire: true, fleeRatio: 9, seed, terrain })
+      s.x[0] = -1.4; s.x[1] = 1.4; s.z[0] = s.z[1] = 0
+      prepare(s)
+      while (s.state[0] < St.Wounded && s.state[1] < St.Wounded && s.time < 120) s.step()
+      if (s.state[1] >= St.Wounded) won++; else lost++
+      time += s.time
+    }
+    return { rate: won / (won + lost), time: time / 150 }
+  }
+
+  it('R44 dos espadas se baten a distancia de arma, sin tocarse, durante varios lances', () => {
+    let clashes = 0, together = 0, close = 0
+    for (let seed = 1; seed <= 20; seed++) {
+      const s = battle(['espada', 1], ['espada', 1], { seed })
+      s.x[0] = -3; s.x[1] = 3; s.z[0] = s.z[1] = 0
+      while (s.state[0] === St.Fight && s.state[1] === St.Fight) {
+        s.step()
+        if (s.mate[0] !== 1) continue
+        expect(s.mate[1]).toBe(0)
+        const d = Math.hypot(s.x[0] - s.x[1], s.z[0] - s.z[1])
+        together++
+        if (d < 1.25) close++
+        expect(d).toBeGreaterThan(0.9)
+      }
+      clashes += s.bout[0]
+    }
+    expect(clashes / 20).toBeGreaterThan(4)
+    expect((together * DT) / 20).toBeGreaterThan(4)
+    expect(close / together).toBeLessThan(0.05)
+  })
+
+  it('R45 deciden el arma, el terreno, la moral y las heridas, sin que nada sea seguro', () => {
+    const even = duels('espada', 'espada').rate
+    expect(even).toBeGreaterThan(0.38); expect(even).toBeLessThan(0.62)
+    const club = duels('espada', 'garrote').rate
+    expect(club).toBeGreaterThan(0.65); expect(club).toBeLessThan(1)
+    expect(duels('espada', 'punos').rate).toBeGreaterThan(club)
+    const brave = duels('espada', 'espada', {}, s => { s.brave[0] = 1.6; s.brave[1] = 0.4 }).rate
+    expect(brave).toBeGreaterThan(even + 0.1)
+    expect(duels('espada', 'espada', {}, s => { s.hp[1] = 45 }).rate).toBeGreaterThan(even + 0.1)
+    // En una cuesta, el de arriba.
+    const hill = new Terrain({ seed: 5, relief: 1, trees: 0, rocks: 0, houses: 0 }), s = battle(['espada', 1], ['espada', 1], { terrain: hill })
+    let steep = 0
+    for (let x = -50; x < 50; x++) {
+      s.x[0] = x; s.x[1] = x + 1.6; s.z[0] = s.z[1] = 0; s.brave.fill(1)
+      const dh = hill.height(x, 0) - hill.height(x + 1.6, 0)
+      if (Math.abs(dh) < 0.3) continue
+      steep++
+      expect(s.prowess(0, 1) > s.prowess(1, 0)).toBe(dh > 0)
+    }
+    expect(steep).toBeGreaterThan(5)
+  })
+
+  it('R46 en una refriega grande no se amontonan ni se ensañan muchos con uno', () => {
+    const s = battle(['espada', 300], ['espada', 300], {}, 10)
+    let near = 0, seen = 0, pairs = 0, most = 0
+    run(s, 30, () => {
+      if (s.time < 6 || s.tick % 15) return
+      for (let i = 0; i < s.n; i++) {
+        if (s.state[i] !== St.Fight || s.mate[i] < 0) continue
+        pairs++; most = Math.max(most, s.crowd[i])
+        for (let j = 0; j < s.n; j++) {
+          if (j === i || s.state[j] !== St.Fight) continue
+          const d = Math.hypot(s.x[i] - s.x[j], s.z[i] - s.z[j])
+          if (d < 0.95) { near++; break }
+        }
+        seen++
+      }
+    })
+    expect(pairs).toBeGreaterThan(500)
+    expect(most).toBeLessThanOrEqual(2)
+    expect(near / seen).toBeLessThan(0.12)
+  })
+
+  it('R47 el escudo mejora mucho la defensa: en duelo, ante flechas de frente y no por la espalda', () => {
+    const bare = duels('espada', 'espada'), guarded = duels('espada', 'espada', { shield: true })
+    expect(guarded.rate).toBeGreaterThan(0.78)
+    expect(guarded.time).toBeGreaterThan(bare.time * 1.1)
+    const hits = (shield: boolean, back: boolean) => {
+      const s = new Sim({ squads: [squad(0, 'arco', 1), { ...squad(1, 'espada', 1), shield }], friendlyFire: true, fleeRatio: 9, seed: 3 })
+      const u = s as unknown as { blocks(i: number, c: number, x: number, z: number): boolean }, arco = WEAPONS.find(w => w.id === 'arco')!
+      s.heading[1] = back ? Math.PI / 2 : -Math.PI / 2 // la flecha viaja hacia +x
+      let n = 0
+      for (let k = 0; k < 400; k++) if (!u.blocks(1, arco.block, 1, 0)) n++
+      return n / 400
+    }
+    expect(hits(true, false)).toBeLessThan(0.55)
+    expect(hits(true, true)).toBe(1)
+    expect(hits(false, false)).toBe(1)
+    const two = new Sim({ squads: [{ ...squad(0, 'arco', 5), shield: true }, squad(1, 'espada', 5)], friendlyFire: true, fleeRatio: 2, seed: 1 })
+    expect(two.shield[0]).toBe(0) // el arco pide las dos manos
+  })
+})
+
+describe('arqueros', () => {
+  it('R48 en ejércitos mixtos no suelen quedar solo arqueros, y de lejos la flecha hiere menos', () => {
+    let only = 0
+    const games = 12
+    for (let seed = 1; seed <= games; seed++) {
+      const row = (id: number, team: 0 | 1, weapon: string, count: number, x: number): Squad => ({ id, team, weapon, count, rect: { x0: x, z0: -30, x1: x + 8, z1: 30 } })
+      const s = new Sim({ squads: [row(1, 0, 'espada', 150, -30), row(2, 0, 'arco', 50, -45), row(3, 1, 'espada', 150, 22), row(4, 1, 'arco', 50, 37)], friendlyFire: seed % 2 === 0, fleeRatio: 2, seed })
+      run(s, 600)
+      expect(s.winner).not.toBe(-1)
+      const up = [...Array(s.n).keys()].filter(i => s.state[i] <= St.Flee)
+      if (up.length && up.every(i => s.squad[i] % 2)) only++
+    }
+    expect(only / games).toBeLessThanOrEqual(0.5) // antes de equilibrarlo, casi todas
+    const wound = (d: number) => {
+      const s = battle(['arco', 1], ['punos', 1], { pauses: { arco: 0.5 } }), u = s as unknown as { hurt(i: number, d: number, ...r: unknown[]): void }
+      s.ammo[0] = 1e6
+      const got: number[] = []
+      u.hurt = (_i, dmg) => { got.push(dmg) }
+      for (let t = 0; t < 120; t += DT) { s.x[0] = 0; s.x[1] = d; s.z[0] = s.z[1] = 0; s.vx[1] = s.vz[1] = 0; s.timer[1] = 9; s.step() }
+      expect(got.length).toBeGreaterThan(3)
+      return got.reduce((a, b) => a + b) / got.length
+    }
+    expect(wound(50)).toBeLessThan(wound(8) * 0.8)
+  }, 30000)
+
+  it('R49 no tiran a quien se bate con un compañero, y acaban acudiendo con el cuchillo', () => {
+    const s = new Sim({ squads: [{ ...squad(0, 'arco', 20), id: 1 }, { ...squad(0, 'espada', 1), id: 2 }, { ...squad(1, 'espada', 1), id: 3 }], friendlyFire: true, fleeRatio: 9, seed: 4, pauses: { arco: 1 } })
+    for (let i = 0; i < 20; i++) { s.x[i] = -20; s.z[i] = i - 10; s.brave[i] = i < 10 ? 1.2 : 0.5 }
+    s.x[20] = -0.8; s.x[21] = 0.8; s.z[20] = s.z[21] = 0
+    let shot = 0
+    const arrows = () => s.ammo.slice(0, 20).reduce((a, b) => a + b, 0)
+    for (let t = 0; t < 14; t += DT) {
+      const before = arrows(), locked = s.mate[21] === 20
+      s.step()
+      s.hp[20] = s.hp[21] = 100; s.guard[20] = s.guard[21] = 1 // el duelo no termina
+      if (locked && s.mate[21] === 20) shot += before - arrows()
+      if ([...Array(20).keys()].some(i => s.weapon[i] === WEAPONS.length - 1)) break
+    }
+    expect(shot).toBe(0)
+    for (let t = 0; t < 1.5; t += DT) { s.step(); s.hp[20] = s.hp[21] = 100; s.guard[20] = s.guard[21] = 1 }
+    const knives = [...Array(20).keys()].filter(i => s.weapon[i] === WEAPONS.length - 1)
+    expect(knives.length).toBeGreaterThan(5)
+    expect(knives.every(i => i < 10)).toBe(true)
+  })
+})
+
+describe('caballería e infantería', () => {
+  const charge = (weapon: string, count: number, seed: number, shield = false) => new Sim({
+    squads: [{ ...squad(0, 'espada', 60), mount: 'horse' }, { ...squad(1, weapon, count), shield }], friendlyFire: true, fleeRatio: 2, seed,
+  })
+  it('R50 la carga derriba a muchos infantes en el primer choque', () => {
+    const shock = (weapon: string, shield = false) => {
+      let hit = 0
+      for (let seed = 1; seed <= 5; seed++) {
+        const s = charge(weapon, 120, seed, shield), down = new Set<number>()
+        let first = -1
+        run(s, 40, () => {
+          for (let i = 60; i < s.n; i++) if (s.state[i] >= St.Wounded || (s.state[i] === St.Fight && s.timer[i] > 0)) down.add(i)
+          if (first < 0 && down.size) first = s.time
+          if (first >= 0 && s.time > first + 3) s.winner = 2
+        })
+        hit += down.size
+      }
+      return hit / 5
+    }
+    const open = shock('espada')
+    expect(open).toBeGreaterThan(35) // más de uno de cada cuatro
+    expect(shock('espada', true)).toBeLessThan(open)
+  })
+
+  it('R51 el jinete gana casi siempre a un infante, y a muchos más; las picas lo frenan', () => {
+    let won = 0
+    for (let seed = 1; seed <= 40; seed++) {
+      const s = new Sim({ squads: [{ ...squad(0, 'espada', 1), mount: 'horse' }, squad(1, 'espada', 1)], friendlyFire: true, fleeRatio: 9, seed })
+      s.z[0] = s.z[1] = 0
+      if (run(s, 200).winner === 0) won++
+    }
+    expect(won).toBeGreaterThan(33)
+    const wins = (w: string, n: number, shield = false) => [1, 2, 3, 4, 5].filter(seed => run(charge(w, n, seed, shield), 400).winner === 0).length
+    expect(wins('espada', 120)).toBe(5)
+    expect(wins('pica', 120)).toBeLessThanOrEqual(1)
+  }, 20000)
+
+  it('R52 los elefantes rodean las rocas sin pisarlas y las rocas siguen en pie', () => {
+    for (const seed of [1, 2, 3]) {
+      const terrain = new Terrain({ seed, relief: 0, trees: 20, rocks: 40, houses: 0 }), rocks = terrain.props.filter(p => p.kind === 'rock')
+      const s = new Sim({ squads: [{ ...squad(0, 'espada', 15), mount: 'elephant' }, squad(1, 'espada', 120)], friendlyFire: true, fleeRatio: 2, seed, terrain })
+      run(s, 200, () => {
+        for (const b of s.beasts) if (!b.dead) for (const p of rocks) if (Math.hypot(b.x - p.x, b.z - p.z) < p.r + b.kind.radius - 0.1) throw new Error('elefante sobre una roca')
+      })
+      expect(s.winner).not.toBe(-1)
+      expect(rocks.every(p => !p.down && p.hp === Infinity)).toBe(true)
+    }
+  })
+})
+
+describe('escondites', () => {
+  /** Un fugitivo tras una casa y un enemigo inmóvil al otro lado. */
+  const hide = () => {
+    const terrain = new Terrain({ seed: 3, relief: 0, trees: 0, rocks: 0, houses: 1 }), h = terrain.props[0]
+    const s = battle(['espada', 1], ['punos', 1], { terrain }), side = h.x > 0 ? 1 : -1
+    s.state[0] = St.Flee
+    s.x[0] = h.x; s.z[0] = h.z + h.hd + 1; s.x[1] = h.x - side * (h.hw + 14); s.z[1] = h.z
+    const foe = { x: s.x[1], z: s.z[1], vx: 0, vz: 0 }
+    const step = () => { s.x[1] = foe.x; s.z[1] = foe.z; s.vx[1] = foe.vx; s.vz[1] = foe.vz; s.state[0] = St.Flee; s.winner = -1; s.step(); s.x[1] = foe.x; s.z[1] = foe.z }
+    for (let t = 0; t < 8; t += DT) step()
+    expect(s.settled[0]).toBe(1)
+    return { s, h, side, foe, step }
+  }
+  const visible = (s: Sim) => (s as unknown as { look(i: number, t: number): boolean }).look(1, 0)
+
+  it('R53 el escondido no se mueve mientras nadie lo amenace', () => {
+    const { s, foe, step } = hide(), x = s.x[0], z = s.z[0]
+    for (let t = 0; t < 20; t += DT) { foe.z += Math.sin(t) * 0.02; step() } // el enemigo va y viene lejos
+    expect(Math.hypot(s.x[0] - x, s.z[0] - z)).toBeLessThan(0.05)
+  })
+
+  it('R53 R54 si intuye que el enemigo dobla la esquina, rodea el edificio y sigue oculto', () => {
+    const { s, h, side, foe, step } = hide(), x = s.x[0], z = s.z[0]
+    // El enemigo rodea la casa a paso lento por un lado.
+    let seen = 0, n = 0
+    for (let t = 0; t < 12; t += DT) {
+      if (Math.abs(foe.z - h.z) < h.hd + 5 && (foe.x - h.x) * side < 0) { foe.vz = 2; foe.vx = 0 } else { foe.vz = 0; foe.vx = side * 2 }
+      foe.x += foe.vx * DT; foe.z += foe.vz * DT
+      if ((foe.x - h.x) * side > h.hw) break
+      step(); n++
+      if (visible(s)) seen++
+    }
+    expect(Math.hypot(s.x[0] - x, s.z[0] - z)).toBeGreaterThan(2)
+    expect(s.cover[0]).toBe(h)
+    expect(seen / n).toBeLessThan(0.35)
+  })
+
+  it('R54 descubierto tras una roca, sale huyendo', () => {
+    const terrain = new Terrain({ seed: 6, relief: 0, trees: 0, rocks: 40, houses: 0 }), p = terrain.props.find(p => p.r > 1.6 && Math.abs(p.x) < 30 && Math.abs(p.z) < 25)!
+    const s = battle(['espada', 1], ['punos', 1], { terrain })
+    s.state[0] = St.Flee
+    s.x[0] = p.x; s.z[0] = p.z + p.r + 1; s.x[1] = p.x - 14; s.z[1] = p.z
+    const hold = (x: number, z: number) => { s.x[1] = x; s.z[1] = z; s.state[0] = St.Flee; s.winner = -1; s.step() }
+    for (let t = 0; t < 6; t += DT) hold(p.x - 14, p.z)
+    expect(s.cover[0]).toBe(p)
+    const x = s.x[0] + 4, z = s.z[0] // aparece a su lado
+    let left = false
+    for (let t = 0; t < 2; t += DT) { hold(x, z); left ||= !s.cover[0] }
+    expect(left).toBe(true)
+    expect(Math.hypot(s.x[0] - x, s.z[0] - z)).toBeGreaterThan(6)
   })
 })
 

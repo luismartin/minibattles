@@ -110,6 +110,20 @@ describe('interfaz', () => {
     for (const [i, q] of mb.squads.entries()) expect(q.rect).not.toEqual(before[i].rect)
   })
 
+  it('R47 el escudo se elige en el panel, salvo con armas de dos manos, y se dibuja', () => {
+    const weapon = () => all<HTMLSelectElement>('.team[data-t="0"] .squad select')[0], box = () => all<HTMLInputElement>('.team[data-t="0"] .squad input[type=checkbox]')[0]
+    set(weapon(), 'espada')
+    box().checked = true; box().dispatchEvent(new Event('change'))
+    tick(16)
+    const n = mb.squads[0].count
+    expect(mb.sim.shield.reduce((a, b) => a + b, 0)).toBe(n)
+    expect(mesh('shields').count).toBe(n)
+    set(weapon(), 'rifle')
+    expect(box().disabled).toBe(true)
+    tick(16)
+    expect(mesh('shields').count).toBe(0)
+  })
+
   it('R25 R28 R41 daño amigo y cadencia de cada arma se eligen en el panel', () => {
     expect(mb.sim.cfg.pauses!.arco).toBe(7)
     for (const id of ['lanza', 'arco', 'rifle', 'metralleta', 'granada', 'bazooka', 'canon']) {
