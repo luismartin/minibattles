@@ -52,6 +52,7 @@ describe('balística', () => {
   })
   for (const id of ['lanza', 'granada']) it(`R18 también ${id === 'lanza' ? 'las lanzas' : 'las granadas'} describen una curva alta`, () => {
     const s = battle([id, 1], ['punos', 1])
+    s.x.set([-12, 12]); s.z.fill(0)
     let top = 0
     run(s, 12, () => { s.timer[1] = 1; for (let k = 0; k < s.shots; k++) top = Math.max(top, s.sy[k]) })
     expect(top).toBeGreaterThan(4)
@@ -157,6 +158,7 @@ describe('daño amigo', () => {
     for (let k = 0; k < 40; k++) {
       s.x.set([-20, 0, 3]); s.z.fill(0); s.y.fill(0); s.vx.fill(0); s.vz.fill(0); s.air.fill(0); s.tilt.fill(0)
       s.hp.forEach((h, i) => { if (s.state[i] === St.Fight) s.timer[i] = 1; else s.state[i] = St.Fight; s.hp[i] = Math.min(h, 100) })
+      s.step() // los coloca en la cuadrícula de búsqueda
       attack(s, k)
       for (let t = 0; t < 0.2; t += DT) s.step()
       if (s.hp[2] < 100 && (!friendlyFire || s.hp[1] < 100)) break
