@@ -119,6 +119,8 @@ export class View {
     )
     this.outline.visible = false; this.outline.frustumCulled = false
     this.trace.frustumCulled = false
+    // Los últimos: como no miran la profundidad, el suelo los taparía si se dibujara después.
+    this.outline.renderOrder = this.trace.renderOrder = 1
     this.scene.add(this.outline, this.trace)
 
     new ResizeObserver(() => this.resize()).observe(host)

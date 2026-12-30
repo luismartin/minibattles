@@ -50,6 +50,12 @@ describe('balística', () => {
     run(s, 5, () => { for (let k = 0; k < s.shots; k++) top = Math.max(top, s.sy[k]) })
     expect(top).toBeGreaterThan(5)
   })
+  for (const id of ['lanza', 'granada']) it(`R18 también ${id === 'lanza' ? 'las lanzas' : 'las granadas'} describen una curva alta`, () => {
+    const s = battle([id, 1], ['punos', 1])
+    let top = 0
+    run(s, 12, () => { s.timer[1] = 1; for (let k = 0; k < s.shots; k++) top = Math.max(top, s.sy[k]) })
+    expect(top).toBeGreaterThan(4)
+  })
 })
 
 describe('combate', () => {
@@ -96,6 +102,14 @@ describe('combate', () => {
     expect(s.hp[1] < 100 || s.state[1] !== St.Fight).toBe(true)
   })
 
+  it('R27 también se defiende si los enemigos le cortan la huida en mitad del tablero', () => {
+    const s = battle(['espada', 1], ['punos', 2])
+    s.state[0] = St.Flee
+    s.x.set([0, 1.8, -2.2]); s.z.fill(0)
+    for (let t = 0; t < 0.5 && !s.cornered[0]; t += DT) { s.timer[1] = s.timer[2] = 1; s.step() }
+    expect(s.cornered[0]).toBe(1)
+  })
+
   it('quien huye con espacio libre no se para a luchar', () => {
     const s = battle(['espada', 1], ['punos', 1])
     s.state[0] = St.Flee
@@ -132,6 +146,35 @@ describe('explosiones', () => {
   it('R25 respetan la opción de daño amigo', () => {
     expect(hitOwn(true).hp[0]).toBeLessThan(100)
     expect(hitOwn(false).hp[0]).toBe(100)
+  })
+})
+
+describe('daño amigo', () => {
+  /** Un tirador, un compañero en medio y un enemigo detrás, quietos y en línea. */
+  const lineUp = (weapon: string, friendlyFire: boolean, attack: (s: Sim, k: number) => void) => {
+    const s = battle([weapon, 2], ['punos', 1], { friendlyFire })
+    s.cool.fill(99)
+    for (let k = 0; k < 40; k++) {
+      s.x.set([-20, 0, 3]); s.z.fill(0); s.y.fill(0); s.vx.fill(0); s.vz.fill(0); s.air.fill(0); s.tilt.fill(0)
+      s.hp.forEach((h, i) => { if (s.state[i] === St.Fight) s.timer[i] = 1; else s.state[i] = St.Fight; s.hp[i] = Math.min(h, 100) })
+      attack(s, k)
+      for (let t = 0; t < 0.2; t += DT) s.step()
+      if (s.hp[2] < 100 && (!friendlyFire || s.hp[1] < 100)) break
+    }
+    return { friend: s.hp[1], foe: s.hp[2] }
+  }
+  const throwAt = (s: Sim) => { s.shots = 1; s.sx[0] = -4; s.sy[0] = 1; s.sz[0] = 0; s.svx[0] = 40; s.svy[0] = 0.8; s.svz[0] = 0; s.sage[0] = 1; (s as unknown as { slast: Int32Array }).slast[0] = -1; s.steam[0] = 0; s.sweapon[0] = s.weapon[0] }
+  const cases: [string, string, (s: Sim, k: number) => void][] = [
+    ['las balas', 'rifle', s => (s as unknown as { shoot(i: number, t: number, w: object, d: number): void }).shoot(0, 2, WEAPONS.find(w => w.id === 'rifle')!, 23)],
+    ['las flechas', 'arco', throwAt],
+    ['las balas de cañón', 'canon-bala', throwAt],
+    ['las llamas', 'catapulta-fuego', s => { s.blazes.splice(0, 9, { x: 1.5, y: 0, z: 0, r: 2.4, prop: null, left: 9, life: 9, hp: 0, team: 0 }) }],
+  ]
+  for (const [what, weapon, attack] of cases) it(`R25 ${what} hieren al compañero que pillan en medio solo con el daño amigo activado`, () => {
+    const off = lineUp(weapon, false, attack)
+    expect(off.friend, 'compañero, sin daño amigo').toBe(100)
+    expect(off.foe, 'enemigo, sin daño amigo').toBeLessThan(100)
+    expect(lineUp(weapon, true, attack).friend, 'compañero, con daño amigo').toBeLessThan(100)
   })
 })
 

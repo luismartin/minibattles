@@ -8,7 +8,7 @@ import { Sim, St } from '../src/sim/sim'
 import type { Squad } from '../src/sim/formation'
 import { FLAT, Terrain } from '../src/sim/terrain'
 import { WEAPONS } from '../src/sim/weapons'
-import { PRESETS } from '../src/presets'
+import { LANDS, PRESETS } from '../src/presets'
 import type { View } from '../src/view/scene'
 import { drawSoldiers, HELD, LIMBS } from '../src/view/soldiers'
 
@@ -40,6 +40,9 @@ const drag = (...pts: [number, number][]) => {
 }
 
 beforeAll(async () => {
+  // El mismo azar en todas las pasadas: si algo falla, falla siempre.
+  let seed = 7
+  vi.spyOn(Math, 'random').mockImplementation(() => { seed = (Math.imul(seed, 48271) >>> 0) % 2147483647; return seed / 2147483647 })
   document.body.innerHTML = html.match(/<body[^>]*>([\s\S]*)<\/body>/)![1].replace(/<script[\s\S]*?<\/script>/g, '')
   Object.defineProperty(HTMLElement.prototype, 'clientWidth', { get: () => W })
   Object.defineProperty(HTMLElement.prototype, 'clientHeight', { get: () => H })
@@ -73,6 +76,15 @@ describe('interfaz', () => {
     expect(mb.sim.counts[0].start).toBe(2000)
     set(all<HTMLInputElement>('.team[data-t="0"] .squad input')[0], '30')
     expect(mb.sim.counts[0].start).toBe(130)
+  })
+
+  it('R12 con dos mil por bando se dibujan los cuatro mil', () => {
+    set($<HTMLSelectElement>('size'), '2')
+    for (const t of [0, 1]) set(all<HTMLInputElement>(`.team[data-t="${t}"] .squad input[type=number]`)[0], '99999')
+    expect(mb.sim.n).toBe(4000)
+    tick(16)
+    expect(mesh('bodies').count).toBe(4000)
+    set($<HTMLSelectElement>('size'), '1'); set($<HTMLSelectElement>('preset'), '0')
   })
 
   it('R13 el color elegido es el de los soldados', () => {
@@ -139,7 +151,13 @@ describe('interfaz', () => {
       expect(p.rows.every(r => WEAPONS.some(w => w.id === r[1])), p.name).toBe(true)
       for (const t of [0, 1]) expect(p.rows.filter(r => r[0] === t).reduce((n, r) => n + r[2], 0), p.name).toBeLessThanOrEqual(2000)
       for (let i = 0; i < mb.sim.n; i++) if (Math.abs(mb.sim.x[i]) > HALF_X || Math.abs(mb.sim.z[i]) > HALF_Z) throw new Error(`${p.name}: soldado ${i} fuera`)
-      if (p.land) expect($<HTMLSelectElement>('land').value, p.name).toBe(p.land)
+      if (!p.land) return
+      const props = () => mb.sim.terrain.props.map(q => [q.kind, q.x, q.z]), pickLand = $<HTMLSelectElement>('land')
+      set(pickLand, Object.keys(LANDS).find(n => n !== p.land)!); set(pick, String(k))
+      expect(pickLand.value, p.name).toBe(p.land)
+      const got = props(), relief = mb.sim.terrain.cfg.relief
+      set(pickLand, p.land)
+      expect(got, p.name).toEqual(props()); expect(relief, p.name).toBe(LANDS[p.land].relief)
     })
     set($<HTMLSelectElement>('land'), before); set(pick, '0')
   })
@@ -180,6 +198,27 @@ describe('interfaz', () => {
     set($<HTMLSelectElement>('size'), '1')
     expect(BOARD.width).toBe(120)
     set($<HTMLSelectElement>('land'), 'Llanura')
+  })
+
+  it('R03 los mandos de «Ajustar terreno» cambian el relieve, los árboles, las rocas y los edificios', () => {
+    set($<HTMLSelectElement>('land'), 'Montaña')
+    const T = () => mb.sim.terrain, many = (kind: string) => T().props.filter(p => p.kind === kind).length
+    for (const [id, kind] of [['trees', 'tree'], ['rocks', 'rock'], ['houses', 'house']]) {
+      const r = $<HTMLInputElement>(id)
+      set(r, '0', 'input'); expect(many(kind), id).toBe(0)
+      set(r, r.max, 'input'); expect(many(kind), id).toBeGreaterThan(1)
+      set(r, '0', 'input')
+    }
+    expect(T().flat).toBe(false)
+    set($<HTMLInputElement>('relief'), '0', 'input'); expect(T().flat).toBe(true)
+    set($<HTMLSelectElement>('land'), 'Llanura')
+  })
+
+  it('R26 el mando de la inferioridad se aplica a la batalla', () => {
+    const f = $<HTMLInputElement>('flee'), was = f.value
+    for (const v of [f.min, f.max]) { set(f, v, 'input'); expect(mb.sim.cfg.fleeRatio).toBe(+v) }
+    expect(+f.min).toBeLessThan(+f.max)
+    set(f, was, 'input')
   })
 
   it('R07 se dibujan caminos a mano, en gris claro, y se pueden borrar', async () => {
