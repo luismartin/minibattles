@@ -17,9 +17,10 @@ vi.mock('three', async original => {
   return { ...(await original<typeof THREE>()), WebGLRenderer }
 })
 
-const W = 1200, H = 800
+let W = 1200, H = 800
 let mb: { view: View; sim: Sim; squads: Squad[] }
 let tick: (ms: number) => void
+let resized: () => void
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 const all = <T extends HTMLElement>(sel: string) => [...document.querySelectorAll<T>(sel)]
 const set = (e: HTMLInputElement | HTMLSelectElement, v: string, type = 'change') => { e.value = v; e.dispatchEvent(new Event(type)) }
@@ -39,6 +40,7 @@ beforeAll(async () => {
   Object.defineProperty(HTMLElement.prototype, 'clientHeight', { get: () => H })
   HTMLElement.prototype.getBoundingClientRect = () => ({ left: 0, top: 0, width: W, height: H, right: W, bottom: H, x: 0, y: 0, toJSON() {} })
   HTMLElement.prototype.setPointerCapture = () => {}
+  vi.stubGlobal('ResizeObserver', class { constructor(f: () => void) { resized = f } observe() {} })
   let now = performance.now(), next: FrameRequestCallback = () => {}
   vi.stubGlobal('requestAnimationFrame', (f: FrameRequestCallback) => { next = f; return 1 })
   tick = ms => { now += ms; next(now) }
@@ -228,6 +230,68 @@ describe('interfaz', () => {
     for (let k = 0; k < 120; k++) tick(16)
     expect(mb.view.zoom).toBeCloseTo(1, 1)
     set($<HTMLSelectElement>('size'), '1')
+  })
+
+  describe('en batalla el escenario llena la ventana, sea cual sea su forma', () => {
+    const windowTo = (w: number, h: number) => { W = w; H = h; resized() }
+    const settle = () => { for (let k = 0; k < 150; k++) tick(16) }
+    /** Parte de la ventana cubierta por el tablero, no por el vacío. */
+    const cover = () => {
+      const cam = mb.view.camera, ray = new THREE.Raycaster(), ground = new THREE.Plane(new THREE.Vector3(0, 1, 0)), p = new THREE.Vector3()
+      let hit = 0
+      mb.view.updateCamera()
+      for (let i = 0; i < 40; i++) for (let j = 0; j < 40; j++) {
+        ray.setFromCamera(new THREE.Vector2((i + 0.5) / 20 - 1, (j + 0.5) / 20 - 1), cam)
+        if (ray.ray.intersectPlane(ground, p) && Math.abs(p.x) <= HALF_X && Math.abs(p.z) <= HALF_Z) hit++
+      }
+      return hit / 1600
+    }
+    const reach = () => {
+      const s = mb.sim, v = new THREE.Vector3()
+      let r = 0
+      for (let i = 0; i < s.n; i++) if (s.state[i] <= St.Flee) { v.set(s.x[i], s.y[i], s.z[i]).project(mb.view.camera); r = Math.max(r, Math.abs(v.x), Math.abs(v.y)) }
+      return r
+    }
+    const begin = (preset: string, size: string) => {
+      set($<HTMLSelectElement>('size'), size)
+      set($<HTMLSelectElement>('preset'), preset)
+      mb.view.yaw = Math.PI / 4; mb.view.pitch = Math.atan(1 / Math.SQRT2)
+      mb.view.look.set(0, 0, 0); mb.view.setZoom(1)
+      $('start').click(); $('pause').click()
+      settle()
+    }
+    const end = () => { $('back').click(); settle(); set($<HTMLSelectElement>('size'), '1'); windowTo(1200, 800) }
+
+    // Con los ejércitos ocupando todo el tablero, o en un móvil en vertical, no se puede llenar más sin dejar soldados fuera.
+    it.each([[1920, 950, 0.85], [2560, 1080, 0.85], [1280, 600, 0.85], [1000, 900, 0.85], [900, 1300, 0.8], [390, 844, 0.5]])('ventana de %i × %i', (w, h, min) => {
+      windowTo(w, h)
+      for (const size of ['1', '1.5', '2']) for (const preset of ['0', '1', '4']) {
+        begin(preset, size)
+        expect(cover(), `tablero ${size}, batalla ${preset}`).toBeGreaterThan(min)
+        expect(reach(), `tablero ${size}, batalla ${preset}`).toBeLessThan(1)
+        $('back').click()
+      }
+      end()
+    })
+
+    it('R43 la batalla llena la ventana y se reajusta si la ventana cambia, salvo que el usuario haya movido la cámara', () => {
+      windowTo(1920, 950)
+      begin('0', '1')
+      windowTo(900, 1300); settle()
+      expect(cover()).toBeGreaterThan(0.85); expect(reach()).toBeLessThan(1)
+      drag([400, 400], [500, 400])
+      const yaw = mb.view.yaw, zoom = mb.view.zoom
+      windowTo(1920, 950); settle()
+      expect([mb.view.yaw, mb.view.zoom]).toEqual([yaw, zoom])
+      end()
+    })
+
+    it('al volver a preparar recupera el ángulo que había', () => {
+      begin('0', '1')
+      $('back').click(); settle()
+      expect(mb.view.yaw).toBeCloseTo(Math.PI / 4, 2); expect(mb.view.zoom).toBeCloseTo(1, 1)
+      end()
+    })
   })
 
   it('R17 tras empezar, la batalla se resuelve sola y anuncia al ganador', () => {

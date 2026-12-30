@@ -67,10 +67,7 @@ export class Controls {
       const b = v.pick(e.clientX, e.clientY), a = this.trail[this.trail.length - 1]
       if (Math.hypot(b.x - a.x, b.z - a.z) > 2.5) { this.trail.push(b); this.onPath(this.trail, false) }
     } else if (this.panning) v.pan(dx, dy)
-    else {
-      v.yaw -= dx * 0.006
-      v.pitch = Math.max(0.42, Math.min(1.1, v.pitch + dy * 0.003))
-    }
+    else v.turn(-dx * 0.006, dy * 0.003)
     p.x = e.clientX; p.y = e.clientY
   }
 }

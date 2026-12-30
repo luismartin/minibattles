@@ -52,7 +52,11 @@ export class View {
   zoom = 1
   readonly look = new THREE.Vector3()
   /** Encuadre hacia el que se desliza la cámara; lo cancela cualquier gesto. */
-  private goal: { x: number; z: number; zoom: number } | null = null
+  private goal: { x: number; z: number; zoom: number; yaw: number; pitch: number } | null = null
+  /** Repite el encuadre automático si cambia la ventana; lo cancela cualquier gesto. */
+  private follow: (() => void) | null = null
+  /** Ángulo de la preparación, para recuperarlo después. */
+  private home: { yaw: number; pitch: number } | null = null
 
   constructor(private readonly host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
@@ -150,39 +154,77 @@ export class View {
     const w = Math.max(1, this.host.clientWidth), h = Math.max(1, this.host.clientHeight)
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
     this.renderer.setSize(w, h)
+    this.follow?.()
   }
 
   private aspect() { return this.host.clientWidth / Math.max(1, this.host.clientHeight) }
   /** Metros que hay que ver a lo alto para que quepa el tablero entero, se gire como se gire. */
-  private whole() {
+  private whole(pitch = this.pitch) {
     const diagonal = Math.hypot(BOARD.width, BOARD.depth)
-    return Math.max((diagonal * 1.03) / this.aspect(), diagonal * Math.sin(this.pitch) + 10)
+    return Math.max((diagonal * 1.03) / this.aspect(), diagonal * Math.sin(pitch) + 10)
   }
   /** Altura visible en metros. */
   private span() { return this.whole() / this.zoom }
 
-  /** Encuadra a quienes siguen en pie; sin nadie, el tablero entero. */
-  frame(sim: Sim | null) {
-    const c = Math.cos(this.yaw), s = Math.sin(this.yaw)
+  /** Encuadra a quienes siguen en pie y gira hacia donde el tablero llena mejor la ventana; `pad`, píxeles tapados arriba y abajo. */
+  frame(sim: Sim, pad: () => { top: number; bottom: number }) {
+    this.home ??= { yaw: this.yaw, pitch: this.pitch }
+    this.follow = () => this.frame(sim, pad)
+    const up: number[] = [], covered = pad()
+    for (let i = 0; i < sim.n; i++) if (sim.state[i] <= St.Flee) up.push(i)
+    if (!up.length) { this.goal = { x: 0, z: 0, zoom: 1, yaw: this.yaw, pitch: this.pitch }; return }
+    let best = -Infinity
+    for (let a = -18; a <= 18; a++) for (const pitch of [this.pitch, 0.5, 0.62, 0.74, 0.86, 0.98, 1.1]) {
+      const yaw = this.yaw + (a * Math.PI) / 36, shot = this.shot(sim, up, yaw, pitch, covered)
+      // A igualdad de pantalla llena, soldados más grandes y el menor giro posible.
+      const score = shot.cover + 0.05 * shot.goal.zoom / this.scale - 0.003 * Math.abs(a) - 0.1 * Math.abs(pitch - this.pitch)
+      if (score > best) { best = score; this.goal = shot.goal }
+    }
+  }
+
+  /** Encuadre más ceñido a esos soldados desde un ángulo, y qué parte de la ventana cubre entonces el tablero. */
+  private shot(sim: Sim, units: number[], yaw: number, pitch: number, pad: { top: number; bottom: number }) {
+    const c = Math.cos(yaw), s = Math.sin(yaw), sp = Math.sin(pitch), cp = Math.cos(pitch), aspect = this.aspect()
+    const px = Math.max(1, this.host.clientHeight)
     let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity
-    if (sim) for (let i = 0; i < sim.n; i++) {
-      if (sim.state[i] > St.Flee) continue
-      const u = sim.x[i] * c - sim.z[i] * s, v = sim.x[i] * s + sim.z[i] * c
+    for (const i of units) {
+      const u = sim.x[i] * c - sim.z[i] * s, v = sim.y[i] * cp - (sim.x[i] * s + sim.z[i] * c) * sp
       u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v)
     }
-    if (u0 > u1) { this.goal = { x: 0, z: 0, zoom: 1 }; return }
-    const u = (u0 + u1) / 2, v = (v0 + v1) / 2
-    // Aire para el marcador y los botones, que van encima.
-    const need = Math.max(((u1 - u0) * 1.12 + 4) / this.aspect(), ((v1 - v0) * Math.sin(this.pitch) + 6) * 1.3)
-    this.goal = { x: u * c + v * s, z: v * c - u * s, zoom: Math.max(1, Math.min(3.5 * this.scale, this.whole() / need)) }
+    const free = Math.max(0.5, 1 - (pad.top + pad.bottom) / px), whole = this.whole(pitch)
+    const zoom = Math.max(0.9, Math.min(3.5 * this.scale, whole / Math.max(((u1 - u0) * 1.04 + 4) / aspect, (v1 - v0 + 5) / free)))
+    const h = whole / zoom, u = (u0 + u1) / 2
+    // El centro sube o baja para que los ejércitos queden en la parte despejada.
+    const v = -((v0 + v1) / 2 + ((pad.top - pad.bottom) / 2 / px) * h) / sp
+    const N = 24
+    let hit = 0
+    for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+      const a = u + ((i + 0.5) / N - 0.5) * h * aspect, b = v + (((j + 0.5) / N - 0.5) * h) / sp
+      if (Math.abs(a * c + b * s) <= BOARD.width / 2 && Math.abs(b * c - a * s) <= BOARD.depth / 2) hit++
+    }
+    return { cover: hit / (N * N), goal: { x: u * c + v * s, z: v * c - u * s, zoom, yaw, pitch } }
+  }
+
+  /** Vuelve al tablero entero, con el ángulo que había antes de la batalla. */
+  unframe() {
+    this.goal = { x: 0, z: 0, zoom: 1, yaw: this.yaw, pitch: this.pitch, ...this.home }
+    this.home = this.follow = null
   }
 
   private glide() {
     const g = this.goal
     if (!g) return
+    this.yaw += (g.yaw - this.yaw) * 0.1; this.pitch += (g.pitch - this.pitch) * 0.1
     this.zoom *= Math.pow(g.zoom / this.zoom, 0.1)
     this.look.x += (g.x - this.look.x) * 0.1; this.look.z += (g.z - this.look.z) * 0.1
-    if (Math.abs(g.zoom - this.zoom) < 0.002 && Math.hypot(g.x - this.look.x, g.z - this.look.z) < 0.05) this.goal = null
+    if (Math.abs(g.zoom - this.zoom) < 0.002 && Math.abs(g.yaw - this.yaw) + Math.abs(g.pitch - this.pitch) < 0.001 && Math.hypot(g.x - this.look.x, g.z - this.look.z) < 0.05) this.goal = null
+  }
+
+  /** Gira la vista a mano. */
+  turn(yaw: number, pitch: number) {
+    this.goal = this.follow = null
+    this.yaw += yaw
+    this.pitch = Math.max(0.42, Math.min(1.1, this.pitch + pitch))
   }
 
   updateCamera() {
@@ -198,7 +240,7 @@ export class View {
 
   /** Desplaza la vista; solo tiene recorrido al acercarse, y nunca más allá del tablero. */
   pan(dxPx: number, dyPx: number) {
-    this.goal = null
+    this.goal = this.follow = null
     const m = this.span() / Math.max(1, this.host.clientHeight)
     const rx = Math.cos(this.yaw), rz = -Math.sin(this.yaw), fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw)
     const a = -dxPx * m, b = (dyPx * m) / Math.sin(this.pitch)

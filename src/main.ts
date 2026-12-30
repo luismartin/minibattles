@@ -218,6 +218,8 @@ function setMode(m: typeof mode) {
   $('result').hidden = true
   setPaused(false)
 }
+/** Encuadra la batalla en el hueco que dejan el marcador y los botones. */
+function fit() { view.frame(sim, () => ({ top: $('score').offsetHeight + 16, bottom: $('bar').offsetHeight + 16 })) }
 function setPaused(p: boolean) { paused = p; $('pause').textContent = p ? 'Seguir' : 'Pausa' }
 
 const scoreCells = NAMES.map((n, t) => {
@@ -247,9 +249,9 @@ function showResult() {
 
 $('road').onclick = () => setPaving(!controls.onPath)
 $('unroad').onclick = () => { paths = []; repave() }
-$('start').onclick = () => { setPaving(false); stopDrawing(); deploy(); drawScore(); setMode('battle'); view.frame(sim) }
-$('back').onclick = () => { deploy(); setMode('setup'); view.frame(null) }
-$('center').onclick = () => view.frame(sim)
+$('start').onclick = () => { setPaving(false); stopDrawing(); deploy(); drawScore(); setMode('battle'); fit() }
+$('back').onclick = () => { deploy(); setMode('setup'); view.unframe() }
+$('center').onclick = fit
 for (const b of document.querySelectorAll<HTMLButtonElement>('.full')) {
   b.hidden = !document.fullscreenEnabled
   b.onclick = () => { void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()) }
