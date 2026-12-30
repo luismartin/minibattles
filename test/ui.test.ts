@@ -2,6 +2,7 @@
 import * as THREE from 'three'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import html from '../index.html?raw'
+import css from '../src/style.css?raw'
 import { BOARD, HALF_X, HALF_Z } from '../src/sim/board'
 import { St, type Sim } from '../src/sim/sim'
 import type { Squad } from '../src/sim/formation'
@@ -284,6 +285,15 @@ describe('interfaz', () => {
       windowTo(1920, 950); settle()
       expect([mb.view.yaw, mb.view.zoom]).toEqual([yaw, zoom])
       end()
+    })
+
+    it('R43 lo que una extensión del navegador añada a la página no le quita sitio', () => {
+      // Aquí no hay maquetación: se comprueba que solo las filas declaradas reciben altura.
+      const rules = [...css.matchAll(/^\s*body(?:\[[^\]]*\])? \{([^}]*)\}/gm)].map(m => m[1])
+      expect(rules[0]).toMatch(/grid-template-rows: minmax\(0, 1fr\)/)
+      expect(rules[0]).toMatch(/grid-auto-rows: 0/)
+      expect(rules.slice(1).join()).not.toMatch(/grid-auto-rows/)
+      expect(css).toMatch(/#stage \{[^}]*grid-area: 1 \/ 1/)
     })
 
     it('al volver a preparar recupera el ángulo que había', () => {
