@@ -719,6 +719,23 @@ describe('cuerpo a cuerpo', () => {
     expect([...s.tight]).toEqual([1, 1, 0, 0, 0, 0, 0, 0, 0, 0])
   })
 
+  it('R64 los que sobran alrededor de unos pocos acuden a una lucha cercana mayor', () => {
+    /** 80 espadas rodean a 6 enemigos; a 35 m, 30 compañeros se baten con `rivals`. Nadie muere. */
+    const helpers = (rivals: number, tight: boolean) => {
+      const s = new Sim({ squads: [{ ...squad(0, 'espada', 80), id: 1, tight }, { ...squad(1, 'espada', 6), id: 2 }, { ...squad(0, 'espada', 30), id: 3 }, { ...squad(1, 'espada', rivals), id: 4 }], friendlyFire: true, fleeRatio: 99, seed: 4 })
+      const put = (from: number, count: number, x: number, z: number, wide: number) => { for (let k = 0; k < count; k++) { s.x[from + k] = x + Math.floor(k / wide) * Math.sign(x) * 1.2; s.z[from + k] = z + (k % wide - wide / 2) * 1.2 } }
+      put(0, 80, -2, -20, 10); put(80, 6, 1, -20, 6); put(86, 30, -2, 15, 15); put(116, rivals, 1, 15, 15)
+      for (let t = 0; t < 25; t += DT) { s.step(); s.hp.fill(100); s.guard.fill(1) }
+      const at = (z: number) => [...Array(80).keys()].filter(i => Math.hypot(s.x[i], s.z[i] - z) < 16).length
+      return { went: at(15), stayed: at(-20) }
+    }
+    const big = helpers(70, false)
+    expect(big.went).toBeGreaterThan(25)
+    expect(big.stayed).toBeGreaterThanOrEqual(10)
+    expect(helpers(6, false).went, 'la otra lucha no es mayor').toBe(0)
+    expect(helpers(70, true).went, 'formación cerrada').toBe(0)
+  })
+
   it('R47 el escudo mejora mucho la defensa: en duelo, ante flechas de frente y no por la espalda', () => {
     const bare = duels('espada', 'espada'), guarded = duels('espada', 'espada', { shield: true })
     expect(guarded.rate).toBeGreaterThan(0.78)

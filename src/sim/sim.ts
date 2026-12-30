@@ -2,7 +2,7 @@
  * Simulación de la batalla. No depende de Three.js ni del DOM: recibe una
  * configuración, avanza a paso fijo y expone arrays que cualquier motor puede dibujar.
  */
-import { CELL, COLS, HALF_X, HALF_Z, ROWS } from './board'
+import { BOARD, CELL, COLS, HALF_X, HALF_Z, ROWS } from './board'
 import { formation, gapOf, isTight, type Squad } from './formation'
 import { MOUNTS, type Beast } from './mounts'
 import { cross, FLAT, inside, LOOKAHEAD, rayHit, settle, Terrain, tIn, type Prop, topAt } from './terrain'
@@ -54,6 +54,9 @@ const ELBOW = 0.36
 const ARENA = 1.9
 /** Cuánto más allá del primer enemigo pueden buscar rival quienes cargan en orden abierto. */
 const DRIVE = 6
+/** Lado de cada zona en que se compara dónde sobra gente y dónde falta, y hasta dónde se acude a ayudar. */
+const ZONE = 8
+const RELIEF = 50
 
 /** Cuánto arden un árbol y un edificio, en segundos, y lo que siguen humeando ya caídos. */
 const BURN = { tree: 14, house: 32, rock: 0 }
@@ -98,6 +101,8 @@ export class Sim {
   readonly tight: Uint8Array
   /** Enemigo despejado al que ha decidido acercarse quien se quedaba sin tiro limpio, o -1. */
   readonly quarry: Int32Array
+  /** Enemigo de otra lucha mayor hacia el que va quien aquí sobraba, o -1. Y cuánto lleva esperando sin rival. */
+  readonly errand: Int32Array; private readonly waited: Float32Array
   /** Por qué lado rodea a los que se baten delante de él (-1, 0 o 1). */
   private readonly veer: Int8Array
   /** Huía, pero no tiene escapatoria y planta cara. */
@@ -194,6 +199,7 @@ export class Sim {
     this.mate = new Int32Array(n).fill(-1); this.second = new Int32Array(n).fill(-1); this.crowd = new Uint8Array(n)
     this.guard = f().fill(1); this.beat = f(); this.idle = f(); this.bout = new Uint8Array(n); this.open = new Uint8Array(n); this.queue = new Uint8Array(n); this.shield = new Uint8Array(n)
     this.quarry = new Int32Array(n).fill(-1)
+    this.errand = new Int32Array(n).fill(-1); this.waited = new Float32Array(n)
     this.tight = new Uint8Array(n); this.veer = new Int8Array(n)
     this.hot = f(); this.hotX = f(); this.hotZ = f(); this.heat = f()
     this.mount = new Array(n).fill(null); this.seat = f(); this.bulk = f()
@@ -280,7 +286,7 @@ export class Sim {
     this.px.set(this.x); this.py.set(this.y); this.pz.set(this.z); this.ptilt.set(this.tilt)
     this.time += DT; this.tick++
     this.buildGrid()
-    if (this.tick % 15 === 0) { this.countGuests(); this.findFray() }
+    if (this.tick % 15 === 0) { this.countGuests(); this.findFray(); this.relieve() }
     if (this.tick % 10 === 1) this.pacing()
     if (this.winner < 0) this.morale()
     for (let i = 0; i < this.n; i++) if (this.state[i] !== St.Dead || this.air[i]) this.unit(i)
@@ -576,9 +582,15 @@ export class Sim {
       else { this.seen[i] = this.look(i, q) ? 1 : 0; if (this.seen[i]) { this.spotted[q] = this.time; this.spotter[q] = i } }
     }
     if (this.quarry[i] >= 0) this.target[i] = t = this.quarry[i]
+    const e = this.errand[i]
+    if (e >= 0) {
+      // Deja el encargo al llegar, si le sale alguien al paso o si aquel ya no está en pie.
+      if (s !== St.Fight || this.state[e] !== St.Fight || Math.hypot(this.x[e] - this.x[i], this.z[e] - this.z[i]) < 9 || ((this.tick + i) % 5 === 0 && this.menaced(i))) this.errand[i] = this.target[i] = t = -1
+      else this.target[i] = t = e
+    }
     // Quien ya ha elegido a un rival libre va a por él sin cambiar de idea.
     const set = !lost && !this.tight[i] && every === 12 && s === St.Fight && this.mate[t] < 0 && this.state[t] < St.Dying && this.seen[i] === 1 && Math.hypot(this.x[t] - this.x[i], this.z[t] - this.z[i]) < 10
-    if (this.quarry[i] < 0 && ((lost && (this.tick + i) % 4 === 0) || (!set && (this.tick + i) % every === 0))) {
+    if (this.quarry[i] < 0 && this.errand[i] < 0 && ((lost && (this.tick + i) % 4 === 0) || (e >= 0) || (!set && (this.tick + i) % every === 0))) {
       const old = t, saw = !lost && this.look(i, t)
       t = this.findTarget(i)
       if (t >= 0) {
@@ -756,6 +768,12 @@ export class Sim {
         posted = true
       }
     }
+    if (this.errand[i] === t) { // acude a otra lucha, colándose entre las parejas que encuentre
+      const s = this.veer[i] * 0.8, k = s ? 0.6 : 1
+      this.open[i] = 1
+      this.walk(i, nx * k + nz * s, nz * k - nx * s, Math.max(w.speed * 1.4, 3.6), d)
+      return
+    }
     // Ante la caballería, o para echarse encima de los tiradores, no se abren.
     if (!m && w.kind === 'melee' && gap < 12 && !this.mount[t] && WEAPONS[this.weapon[t]].kind === 'melee') this.open[i] = 1
     if (this.hand(i, t, w, gap, nx, nz)) return
@@ -839,6 +857,57 @@ export class Sim {
     let x = 0, z = 0, k = 0
     for (let i = 0; i < this.n; i++) if (this.mate[i] >= 0) { x += this.x[i]; z += this.z[i]; k++ }
     this.fray = k ? { x: x / k, z: z / k } : null
+  }
+
+  /**
+   * Compara, por zonas, cuántos infantes hay de cada bando. Donde un bando triplica al otro, quienes llevan
+   * un rato esperando sin rival acuden a la lucha cercana sensiblemente mayor en la que más falta hagan.
+   */
+  private relieve() {
+    const cols = Math.ceil(BOARD.width / ZONE), rows = Math.ceil(BOARD.depth / ZONE)
+    const zone = (i: number) => Math.max(0, Math.min(rows - 1, Math.floor((this.z[i] + HALF_Z) / ZONE))) * cols + Math.max(0, Math.min(cols - 1, Math.floor((this.x[i] + HALF_X) / ZONE)))
+    // Infantes que pueden acudir, y todos los que hay en pie, por bando.
+    const men = [new Float32Array(cols * rows), new Float32Array(cols * rows)], all = [new Float32Array(cols * rows), new Float32Array(cols * rows)], duels = new Float32Array(cols * rows)
+    const spare: number[] = [], foes: number[][] = []
+    for (let i = 0; i < this.n; i++) {
+      if (this.state[i] !== St.Fight) { this.waited[i] = 0; continue }
+      if (this.mate[i] >= 0) this.errand[i] = -1
+      const e = this.errand[i], hand = WEAPONS[this.weapon[i]].kind === 'melee', c = zone(i)
+      if (hand) men[this.team[i]][e >= 0 ? zone(e) : c]++ // quien va de camino ya cuenta en su destino
+      all[this.team[i]][c]++
+      if (this.mate[i] >= 0) { duels[c] += 0.5; if (!this.mount[i]) (foes[c] ??= []).push(i) }
+      const t = this.target[i], idle = hand && !this.mount[i] && !this.tight[i] && !this.cover[i] && e < 0 && this.mate[i] < 0 && this.second[i] < 0 && t >= 0 && Math.hypot(this.x[t] - this.x[i], this.z[t] - this.z[i]) < 16
+      this.waited[i] = idle ? this.waited[i] + 15 * DT : 0
+      if (this.waited[i] > 2) spare.push(i)
+    }
+    if (!spare.length) return
+    const sum = (a: Float32Array, c: number) => {
+      const c0 = c % cols, r0 = (c - c0) / cols
+      let s = 0
+      for (let r = Math.max(0, r0 - 1); r <= Math.min(rows - 1, r0 + 1); r++) for (let k = Math.max(0, c0 - 1); k <= Math.min(cols - 1, c0 + 1); k++) s += a[r * cols + k]
+      return s
+    }
+    for (const i of spare) {
+      // Lo que cuenta es la lucha en la que espera turno, no quién tiene a la espalda.
+      const us = this.team[i], c = zone(this.target[i]), here = sum(all[1 - us], c)
+      if (this.rnd() > 0.4 || sum(men[us], c) <= Math.max(6, here * 3)) continue // no salen todos a la vez
+      let best = -1, score = 0
+      for (let k = 0; k < duels.length; k++) {
+        if (!duels[k] || !foes[k]) continue
+        const d = Math.hypot((k % cols + 0.5) * ZONE - HALF_X - this.x[i], (Math.floor(k / cols) + 0.5) * ZONE - HALF_Z - this.z[i])
+        if (d < ZONE * 2 || d > RELIEF) continue
+        const there = sum(all[1 - us], k)
+        if (there < here * 2 + 8 || sum(men[us], k) >= there) continue // allí ya son bastantes
+        const s = there / (d + 15)
+        if (s > score) { score = s; best = k }
+      }
+      if (best < 0) continue
+      const rivals = foes[best].filter(j => this.team[j] !== us)
+      if (!rivals.length) continue
+      this.errand[i] = rivals[Math.floor(this.rnd() * rivals.length)]
+      this.waited[i] = 0
+      men[us][c]--; men[us][best]++
+    }
   }
 
   /** ¿Se le puede tirar sin peligro para los de `i`? En pie, sin batirse y sin compañeros de `i` cerca. */

@@ -48,6 +48,7 @@ Todo lo que se ha pedido para Minibattles. Cada regla tiene al menos una prueba 
 - **R47** Se puede dar escudo a las tropas con una mano libre. De frente aumenta mucho la defensa, en duelos y ante proyectiles; por la espalda no protege.
 - **R61** Sin formación cerrada, dos ejércitos que chocan se mezclan: muchos se cuelan entre las líneas enemigas y las parejas luchan separadas, con hueco alrededor.
 - **R62** Una tropa a pie puede luchar en formación cerrada, y entonces mantiene la línea. Los piqueros lo hacen salvo que se diga lo contrario.
+- **R64** Si muchos rodean a unos pocos enemigos y la mayoría solo espera, los que sobran acuden a una lucha cercana sensiblemente mayor. Se quedan los suficientes para terminar la primera, y quien lucha en formación cerrada no se mueve.
 
 ## Arqueros
 
