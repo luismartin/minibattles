@@ -93,4 +93,5 @@ Todo lo que se ha pedido para Minibattles. Cada regla tiene al menos una prueba 
 - **R38** El tablero se puede girar.
 - **R42** La batalla aprovecha la pantalla en cualquier tamaño de tablero: al empezar, la cámara encuadra a los ejércitos.
 - **R43** Al lanzar la batalla, el escenario llena la ventana, sea cual sea su forma: la cámara gira y se acerca lo necesario, y se reajusta si la ventana cambia. Si el usuario mueve la cámara, manda él.
+- **R66** Los soldados, también los jinetes, son figuras de bloques con cabeza, brazos y piernas, y sus gestos muestran lo que hacen: andar, batirse, cubrirse con el escudo, tensar el arco, cojear o caer. El cuerpo entero es del color de su bando. De lejos se simplifican.
 - **R39** Mueve miles de soldados con fluidez.

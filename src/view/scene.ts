@@ -3,10 +3,11 @@ import { BASE, BOARD } from '../sim/board'
 import type { Rect } from '../sim/formation'
 import { DT, St, type Sim, type Wreck } from '../sim/sim'
 import { FLAT, Terrain, type Point } from '../sim/terrain'
-import { KNIFE, WEAPONS } from '../sim/weapons'
+import { WEAPONS } from '../sim/weapons'
 import { drawBeasts, MAX_PARTS } from './beasts'
 import { drawEngine, MAX_ENGINE_PARTS } from './engines'
 import { Land } from './land'
+import { drawSoldiers, HELD, LIMBS } from './soldiers'
 
 const MAX_UNITS = 4000
 const MAX_STUCK = 1500
@@ -15,7 +16,8 @@ const MAX_TRACERS = 600
 const MAX_BLASTS = 48
 const MAX_FLAMES = 1600
 const EDGE_POINTS = 40
-const BODY = { w: 0.62, h: 1.8, d: 0.42 }
+/** Píxeles por metro a partir de los cuales los soldados se dibujan con brazos y piernas. */
+const DETAIL = 8
 
 /** Escribe una caja girada (guiñada + cabeceo) en el buffer de instancias. */
 function put(a: Float32Array, i: number, x: number, y: number, z: number, yaw: number, pitch: number, w: number, h: number, l: number) {
@@ -30,7 +32,7 @@ export class View {
   readonly renderer: THREE.WebGLRenderer
   readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 600)
   private readonly scene = new THREE.Scene()
-  private readonly beasts; private readonly bodies; private readonly arms; private readonly shields; private readonly shots
+  private readonly beasts; private readonly bodies; private readonly limbs; private readonly arms; private readonly shields; private readonly shots
   private readonly stuck; private readonly bits; private readonly tracers; private readonly blasts
   private readonly engines; private readonly flames
   /** Tiempo de dibujo: agita las llamas. */
@@ -90,7 +92,10 @@ export class View {
     this.bodies = make(box, new THREE.MeshLambertMaterial(), MAX_UNITS, true)
     this.bodies.receiveShadow = true
     this.bodies.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_UNITS * 3), 3)
-    this.arms = make(box, dark(), MAX_UNITS, true)
+    this.limbs = make(box, new THREE.MeshLambertMaterial(), MAX_UNITS * LIMBS, true)
+    this.limbs.receiveShadow = true
+    this.limbs.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_UNITS * LIMBS * 3), 3)
+    this.arms = make(box, dark(), MAX_UNITS * HELD, true)
     this.shields = make(box, new THREE.MeshLambertMaterial(), MAX_UNITS, true)
     this.shields.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_UNITS * 3), 3)
     this.beasts = make(box, new THREE.MeshLambertMaterial(), MAX_PARTS, true)
@@ -332,9 +337,10 @@ export class View {
   render(sim: Sim, alpha: number, dt: number) {
     this.consume(sim)
     this.land.update(dt)
+    this.glide()
+    this.updateCamera()
     this.drawUnits(sim, alpha)
     this.commit(this.beasts, drawBeasts(sim, alpha, this.terrain, this.colors, this.beasts.instanceMatrix.array as Float32Array, this.beasts.instanceColor!.array as Float32Array))
-    this.beasts.instanceColor!.needsUpdate = true
 
     let m = this.shots.instanceMatrix.array as Float32Array
     const back = (1 - alpha) * DT
@@ -363,7 +369,6 @@ export class View {
       this.blasts.setColorAt(i, this.tmp.setHSL(0.13 - t * 0.09, 1, 0.66 - t * 0.26))
     })
     this.commit(this.blasts, this.blastList.length)
-    this.blasts.instanceColor!.needsUpdate = true
 
     m = this.bits.instanceMatrix.array as Float32Array
     let n = 0
@@ -380,10 +385,7 @@ export class View {
       put(m, n++, p.x, p.y, p.z, p.r, p.float ? p.r : p.r + p.y, s, s, s)
     }
     this.commit(this.bits, n)
-    this.bits.instanceColor!.needsUpdate = true
 
-    this.glide()
-    this.updateCamera()
     this.renderer.render(this.scene, this.camera)
   }
 
@@ -418,7 +420,6 @@ export class View {
     for (let k = 0; k < sim.shots; k++) if (WEAPONS[sim.sweapon[k]].fire)
       for (let j = 0; j < 4; j++) flame(sim.sx[k] - sim.svx[k] * (back + j * 0.02), sim.sy[k] - sim.svy[k] * (back + j * 0.02) - 0.3, sim.sz[k] - sim.svz[k] * (back + j * 0.02), 0.9 - j * 0.15, k * 4 + j)
     this.commit(this.flames, n)
-    this.flames.instanceColor!.needsUpdate = true
   }
 
   private smoke(x: number, y: number, z: number, size: number) {
@@ -429,83 +430,43 @@ export class View {
     p.tone = 0.16 + Math.random() * 0.14; p.float = true
   }
 
-  private commit(mesh: THREE.InstancedMesh, n: number) { mesh.count = n; mesh.instanceMatrix.needsUpdate = true }
+  /** Sube a la gráfica solo las `n` piezas en uso. */
+  private commit(mesh: THREE.InstancedMesh, n: number) {
+    mesh.count = n
+    if (!n) return
+    for (const b of [mesh.instanceMatrix, mesh.instanceColor]) if (b) {
+      b.clearUpdateRanges(); b.addUpdateRange(0, n * b.itemSize)
+      b.needsUpdate = true
+    }
+  }
+
+  /** ¿Se ve a ese soldado, y lo bastante grande como para distinguirle los brazos? */
+  private near() {
+    const h = this.span(), c = Math.cos(this.yaw), s = Math.sin(this.yaw), sp = Math.sin(this.pitch), cp = Math.cos(this.pitch), { x: lx, z: lz } = this.look
+    if (this.host.clientHeight / h < DETAIL) return () => false
+    const u = (h / 2) * this.aspect() + 2, v = h / 2 + 2
+    return (x: number, y: number, z: number) =>
+      Math.abs((x - lx) * c - (z - lz) * s) < u && Math.abs(y * cp - ((x - lx) * s + (z - lz) * c) * sp) < v
+  }
 
   private drawUnits(sim: Sim, a: number) {
-    const m = this.bodies.instanceMatrix.array as Float32Array, g = this.arms.instanceMatrix.array as Float32Array
-    const col = this.bodies.instanceColor!.array as Float32Array
-    const e = this.shields.instanceMatrix.array as Float32Array, tint = this.shields.instanceColor!.array as Float32Array
-    const n = Math.min(sim.n, MAX_UNITS), time = sim.time
-    let guards = 0, parts = 0
-    for (let i = 0; i < n; i++) {
-      const s = sim.state[i], w = WEAPONS[sim.weapon[i]]
+    const array = (b: THREE.InstancedBufferAttribute | null) => b!.array as Float32Array
+    const { bodies, limbs, arms, shields, engines } = this
+    const n = drawSoldiers(sim, a, this.terrain, this.colors, this.near(), {
+      trunk: array(bodies.instanceMatrix), trunkColor: array(bodies.instanceColor), limbs: array(limbs.instanceMatrix), limbsColor: array(limbs.instanceColor),
+      held: array(arms.instanceMatrix), shields: array(shields.instanceMatrix), shieldsColor: array(shields.instanceColor),
+    }, MAX_UNITS)
+    this.commit(bodies, n.bodies); this.commit(limbs, n.limbs); this.commit(arms, n.held); this.commit(shields, n.shields)
+
+    const m = array(engines.instanceMatrix), col = array(engines.instanceColor)
+    let parts = 0
+    for (let i = 0; i < n.bodies; i++) { // pieza apoyada en el suelo, delante del artillero
+      const w = WEAPONS[sim.weapon[i]]
+      if (!w.engine || (sim.mate[i] >= 0 && !sim.air[i] && sim.state[i] < St.Dying)) continue
       const x = sim.px[i] + (sim.x[i] - sim.px[i]) * a, z = sim.pz[i] + (sim.z[i] - sim.pz[i]) * a
-      let y = sim.py[i] + (sim.y[i] - sim.py[i]) * a
-      let tilt = sim.ptilt[i] + (sim.tilt[i] - sim.ptilt[i]) * a, yaw = sim.heading[i]
-      const flying = sim.air[i] === 1
-      if (!flying && s === St.Dying) { // estertor leve
-        tilt += Math.sin(time * 4 + i) * 0.05
-        yaw += Math.sin(time * 2.3 + i * 1.7) * 0.09
-      } else if (!flying && s < St.Dying) {
-        const v = Math.min(1, Math.hypot(sim.vx[i], sim.vz[i]) / 3)
-        const b = sim.mount[i]
-        if (b) y += Math.abs(Math.sin(b.gait * (b.kind.id === 'horse' ? 0.8 : 0.55))) * 0.14 * v
-        else y += Math.abs(Math.sin(time * (s === St.Wounded ? 4 : 9) + i)) * 0.16 * v
-        if (sim.mate[i] >= 0) tilt += sim.lunge[i] * 0.1
-        else if (w.kind === 'melee') tilt += sim.lunge[i] * 0.22
-        else tilt -= sim.lunge[i] * 0.08
-      }
-      if (!flying && !this.terrain.flat && Math.abs(tilt) > 0.8) { // tumbado: se amolda a la cuesta
-        const fx = Math.sin(yaw), fz = Math.cos(yaw)
-        tilt -= Math.atan((this.terrain.height(x + fx, z + fz) - this.terrain.height(x - fx, z - fz)) / 2)
-      }
-      const c = Math.cos(tilt), sn = Math.sin(tilt)
-      // A caballo solo asoma el cuerpo por encima del lomo.
-      const sunk = sim.mount[i]?.kind.id === 'horse' ? 0.75 : sim.mount[i] ? 0.35 : 0, tall = BODY.h - sunk
-      const cy = y + sunk + Math.abs(c) * (tall / 2) + Math.abs(sn) * (BODY.d / 2)
-      put(m, i, x, cy, z, yaw, tilt, BODY.w, tall, BODY.d)
-
-      const base = this.colors[sim.team[i]], o = i * 3
-      // Los caídos se apagan hacia el gris para que se lea quién sigue en pie.
-      const k = s === St.Dead ? 0.62 : s === St.Dying ? 0.4 : s === St.Wounded ? 0.2 : 0, q = s === St.Dead ? 0.3 : 0.45
-      col[o] = base.r + (q - base.r) * k; col[o + 1] = base.g + (q - base.g) * k; col[o + 2] = base.b + (q - base.b) * k
-
-      // En un duelo, quien lleva un arma de tiro empuña el cuchillo.
-      const duel = sim.mate[i] >= 0 && !flying && s < St.Dying, [ww, wh, wl] = duel && w.kind !== 'melee' ? WEAPONS[KNIFE].size : w.size
-      const sy = Math.sin(yaw), cyw = Math.cos(yaw)
-      if (sim.shield[i]) {
-        const fallen = s >= St.Dying && !flying, lx = -0.27, ly = 0.08 + (duel ? sim.lunge[i] * 0.12 : 0), lz = 0.34
-        const py = ly * c - lz * sn, pz = ly * sn + lz * c, k = guards * 3
-        if (fallen) put(e, guards++, x - cyw * 0.75, y + 0.07, z + sy * 0.75, yaw + (i % 5) * 0.5, Math.PI / 2, 0.6, 0.85, 0.09)
-        else put(e, guards++, x + lx * cyw + pz * sy, cy + py, z - lx * sy + pz * cyw, yaw, tilt, 0.6, 0.85, 0.09)
-        for (let j = 0; j < 3; j++) tint[k + j] = col[o + j] * 0.6 + (fallen ? 0.12 : 0.3)
-      }
-      if (duel && w.id !== 'pica') { // esgrima: el arma va de un lado a otro y se cruza con la del rival en cada lance
-        const side = sim.bout[i] & 1 ? 1 : -1, hit = sim.lunge[i]
-        const turn = yaw + side * (0.7 - hit * 0.5) + Math.sin(time * 5 + i) * 0.1, up = -0.55 + hit * 0.2, reach = wl * 0.4 * Math.cos(up)
-        put(g, i, x + 0.3 * cyw + 0.32 * sy + Math.sin(turn) * reach, cy + 0.12 - Math.sin(up) * wl * 0.4, z - 0.3 * sy + 0.32 * cyw + Math.cos(turn) * reach, turn, up, ww, wh, wl)
-        continue
-      }
-      if (w.engine) { // pieza apoyada en el suelo, delante del artillero
-        parts = drawEngine(this.engines.instanceMatrix.array as Float32Array, this.engines.instanceColor!.array as Float32Array, parts, w, x, z, yaw, sim.lunge[i], sim.cool[i], this.terrain, put)
-        put(g, i, 0, -99, 0, 0, 0, 0, 0, 0)
-        continue
-      }
-      if (s >= St.Dying && !flying) { // arma caída junto al cuerpo
-        put(g, i, x + cyw * 0.6, y + Math.max(wh, ww) / 2 + 0.05, z - sy * 0.6, yaw + (i % 7) * 0.4, wh > wl ? Math.PI / 2 : 0, ww, wh, wl)
-        continue
-      }
-      // Mano derecha, en coordenadas del cuerpo.
-      const long = w.id === 'pica', bow = w.id === 'arco'
-      const lx = bow ? 0 : 0.4, ly = w.id === 'bazooka' ? 0.65 : 0.2, lz = (bow ? 0.45 : long ? (duel ? 0.45 : 1) : wl * 0.35) + (w.kind === 'melee' ? sim.lunge[i] * 0.5 : 0)
-      const py = ly * c - lz * sn, pz = ly * sn + lz * c
-      const raise = w.kind !== 'melee' || long ? 0 : -0.9 + sim.lunge[i] * 1.3
-      put(g, i, x + lx * cyw + pz * sy, Math.max(y + 0.06, cy + py), z - lx * sy + pz * cyw, yaw, tilt + raise, ww, wh, wl)
+      parts = drawEngine(m, col, parts, w, x, z, sim.heading[i], sim.lunge[i], sim.cool[i], this.terrain, put)
     }
-    for (const r of sim.relics) parts = drawEngine(this.engines.instanceMatrix.array as Float32Array, this.engines.instanceColor!.array as Float32Array, parts, WEAPONS[r.weapon], r.x, r.z, r.yaw, 0, 9, this.terrain, put)
-    this.commit(this.bodies, n); this.commit(this.arms, n); this.commit(this.shields, guards); this.commit(this.engines, parts)
-    this.engines.instanceColor!.needsUpdate = true
-    this.shields.instanceColor!.needsUpdate = true
-    this.bodies.instanceColor!.needsUpdate = true
+    for (const r of sim.relics) parts = drawEngine(m, col, parts, WEAPONS[r.weapon], r.x, r.z, r.yaw, 0, 9, this.terrain, put)
+    this.commit(engines, parts)
   }
 }
