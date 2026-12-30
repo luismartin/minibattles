@@ -23,6 +23,7 @@ Todo lo que se ha pedido para Minibattles. Cada regla tiene al menos una prueba 
 - **R14** Se eligen las armas y cuántos soldados llevan cada una, con armas dispares: de los puños a los cañones.
 - **R15** Se dibuja un rectángulo y la tropa se reparte dentro en formación.
 - **R16** Un botón coloca los ejércitos al azar.
+- **R65** Hay batallas de ejemplo variadas: todas caben en el tablero, y algunas montan su propio terreno al elegirlas.
 
 ## Batalla
 
@@ -54,7 +55,7 @@ Todo lo que se ha pedido para Minibattles. Cada regla tiene al menos una prueba 
 
 - **R48** Los arqueros no dominan: en ejércitos mixtos no suelen quedar solo ellos. Las flechas pierden fuerza con la distancia.
 - **R49** Nadie dispara a quien cruza el arma con un compañero; si eso los deja sin blancos, algunos arqueros sacan el cuchillo y acuden.
-- **R63** Los tiradores que se quedan sin blanco limpio no esperan parados: si hay enemigos despejados detrás, como la artillería, rodean la refriega y se acercan hasta tenerlos a tiro.
+- **R63** Los tiradores que se quedan sin blanco limpio no esperan parados: si detrás hay tiradores o artillería despejados, rodean la refriega y se acercan hasta tenerlos a tiro.
 
 ## Artillería y fuego
 

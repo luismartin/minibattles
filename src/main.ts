@@ -1,9 +1,10 @@
 import { canTight, isEngine, isTight, randomLayout, type Rect, type Squad } from './sim/formation'
 import { setBoard } from './sim/board'
 import { DT, Sim } from './sim/sim'
-import { Terrain, type Point, type TerrainConfig } from './sim/terrain'
+import { Terrain, type Point } from './sim/terrain'
 import { mountInfo, MOUNTS, type MountId } from './sim/mounts'
 import { KNIFE, WEAPONS } from './sim/weapons'
+import { LANDS, PRESETS, type Land } from './presets'
 import { Controls } from './view/controls'
 import { View } from './view/scene'
 
@@ -11,29 +12,6 @@ const MAX_TEAM = 2000
 const NAMES = ['Bando A', 'Bando B']
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 
-type Row = [team: 0 | 1, weapon: string, count: number, x0: number, z0: number, x1: number, z1: number, mount?: MountId, shield?: boolean, tight?: boolean]
-const PRESETS: { name: string; rows: Row[] }[] = [
-  { name: 'Choque de espadas', rows: [[0, 'espada', 300, -36, -30, -20, 30], [0, 'arco', 100, -50, -30, -42, 30], [1, 'espada', 300, 20, -30, 36, 30], [1, 'arco', 100, 42, -30, 50, 30]] },
-  { name: 'Muro de escudos', rows: [[0, 'espada', 250, -34, -30, -20, 30, 'foot', true, true], [0, 'arco', 80, -48, -28, -42, 28], [1, 'espada', 350, 20, -32, 36, 32], [1, 'arco', 120, 42, -30, 50, 30]] },
-  { name: 'Mil contra mil', rows: [[0, 'espada', 1000, -56, -42, -14, 42], [1, 'garrote', 1000, 14, -42, 56, 42]] },
-  { name: 'Metralletas contra una turba', rows: [[0, 'metralleta', 50, -52, -30, -46, 30], [1, 'punos', 1000, 14, -42, 56, 42]] },
-  { name: 'Asedio de artillería', rows: [[0, 'canon-bala', 14, -54, -34, -50, 34], [0, 'pica', 150, -40, -32, -34, 32], [1, 'espada', 500, 14, -38, 40, 38], [1, 'lanza', 120, 44, -32, 52, 32]] },
-  { name: 'Guerra moderna', rows: [[0, 'canon', 4, -58, -24, -56, 24], [0, 'rifle', 150, -46, -38, -36, 38], [0, 'bazooka', 25, -54, -30, -51, 30], [1, 'metralleta', 120, 34, -38, 46, 38], [1, 'granada', 60, 24, -34, 30, 34]] },
-  { name: 'Carga de caballería', rows: [[0, 'espada', 200, -52, -34, -30, 34, 'horse'], [1, 'pica', 120, 14, -14, 22, 14], [1, 'espada', 260, 26, -32, 40, 32], [1, 'arco', 80, 46, -28, 52, 28]] },
-  { name: 'Elefantes de guerra', rows: [[0, 'arco', 16, -40, -34, -32, 34, 'elephant'], [0, 'espada', 200, -56, -32, -46, 32], [1, 'lanza', 150, 14, -32, 22, 32], [1, 'pica', 200, 26, -32, 36, 32], [1, 'espada', 60, 42, -34, 54, 34, 'horse']] },
-  { name: 'Asedio con catapultas', rows: [[0, 'catapulta', 7, -54, -36, -50, -2], [0, 'catapulta-fuego', 7, -54, 2, -50, 36], [0, 'espada', 200, -42, -30, -34, 30, 'foot', true], [1, 'espada', 350, 14, -34, 32, 34], [1, 'arco', 80, 40, -30, 48, 30]] },
-]
-
-type Land = Omit<TerrainConfig, 'seed' | 'paths'>
-/** Cantidades para el tablero normal; al ampliarlo crecen con la superficie. */
-const LANDS: Record<string, Land> = {
-  Llanura: { relief: 0, trees: 0, rocks: 0, houses: 0 },
-  Colinas: { relief: 0.65, trees: 18, rocks: 8, houses: 0 },
-  Bosque: { relief: 0.25, trees: 110, rocks: 6, houses: 0 },
-  Pedregal: { relief: 0.45, trees: 4, rocks: 36, houses: 0 },
-  Aldea: { relief: 0.15, trees: 16, rocks: 3, houses: 10 },
-  Montaña: { relief: 1, trees: 30, rocks: 16, houses: 1 },
-}
 const LAND_KEYS = ['relief', 'trees', 'rocks', 'houses'] as const
 
 const view = new View($('stage'))
@@ -312,7 +290,13 @@ size.onchange = () => {
 }
 const preset = $<HTMLSelectElement>('preset')
 preset.append(...PRESETS.map((p, i) => el('option', { value: String(i), textContent: p.name })))
-preset.onchange = () => { loadPreset(+preset.value); stopDrawing(); deploy() }
+preset.onchange = () => {
+  const p = PRESETS[+preset.value]
+  loadPreset(+preset.value); stopDrawing()
+  if (!p.land) { deploy(); return }
+  landPick.value = p.land
+  land = { ...LANDS[p.land] }; relandscape()
+}
 addEventListener('keydown', e => {
   if (e.key === 'Escape' && drawing !== null) stopDrawing()
   if (e.key === 'Escape' && controls.onPath) setPaving(false)

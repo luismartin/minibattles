@@ -736,6 +736,15 @@ describe('cuerpo a cuerpo', () => {
     expect(helpers(70, true).went, 'formación cerrada').toBe(0)
   })
 
+  it('R63 la infantería que espera su turno no es retaguardia', () => {
+    const s = new Sim({ squads: [{ ...squad(0, 'arco', 20), id: 1 }, { ...squad(1, 'espada', 20), id: 2 }], friendlyFire: true, fleeRatio: 9, seed: 4 })
+    const find = (s as unknown as { findClear(i: number, w: object): number }).findClear.bind(s)
+    expect(find(0, WEAPONS[s.weapon[0]])).toBe(-1)
+    s.weapon[25] = WEAPONS.findIndex(w => w.id === 'arco')
+    s.step() // reparte a los soldados por zonas
+    expect(find(0, WEAPONS[s.weapon[0]])).toBe(25)
+  })
+
   it('R47 el escudo mejora mucho la defensa: en duelo, ante flechas de frente y no por la espalda', () => {
     const bare = duels('espada', 'espada'), guarded = duels('espada', 'espada', { shield: true })
     expect(guarded.rate).toBeGreaterThan(0.78)

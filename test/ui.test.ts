@@ -6,6 +6,8 @@ import css from '../src/style.css?raw'
 import { BOARD, HALF_X, HALF_Z } from '../src/sim/board'
 import { St, type Sim } from '../src/sim/sim'
 import type { Squad } from '../src/sim/formation'
+import { WEAPONS } from '../src/sim/weapons'
+import { PRESETS } from '../src/presets'
 import type { View } from '../src/view/scene'
 
 // La aplicación de verdad, salvo la tarjeta gráfica.
@@ -122,6 +124,22 @@ describe('interfaz', () => {
     expect(box().disabled).toBe(true)
     tick(16)
     expect(mesh('shields').count).toBe(0)
+  })
+
+  it('R65 los ejemplos caben en el tablero, traen los dos bandos y montan su terreno', () => {
+    const pick = $<HTMLSelectElement>('preset'), before = $<HTMLSelectElement>('land').value
+    expect(new Set(PRESETS.map(p => p.name)).size).toBe(PRESETS.length)
+    PRESETS.forEach((p, k) => {
+      set(pick, String(k))
+      expect(mb.squads.map(q => q.count), p.name).toEqual(p.rows.map(r => r[2]))
+      expect(mb.sim.n, p.name).toBe(p.rows.reduce((n, r) => n + r[2], 0))
+      expect(new Set(p.rows.map(r => r[0])).size, p.name).toBe(2)
+      expect(p.rows.every(r => WEAPONS.some(w => w.id === r[1])), p.name).toBe(true)
+      for (const t of [0, 1]) expect(p.rows.filter(r => r[0] === t).reduce((n, r) => n + r[2], 0), p.name).toBeLessThanOrEqual(2000)
+      for (let i = 0; i < mb.sim.n; i++) if (Math.abs(mb.sim.x[i]) > HALF_X || Math.abs(mb.sim.z[i]) > HALF_Z) throw new Error(`${p.name}: soldado ${i} fuera`)
+      if (p.land) expect($<HTMLSelectElement>('land').value, p.name).toBe(p.land)
+    })
+    set($<HTMLSelectElement>('land'), before); set(pick, '0')
   })
 
   it('R62 la formación cerrada se elige en el panel, solo a pie y cuerpo a cuerpo', () => {

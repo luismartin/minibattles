@@ -927,14 +927,15 @@ export class Sim {
     return foe
   }
 
-  /** El enemigo despejado más a mano, con preferencia por la artillería. Las piezas pesadas no van a buscarlo. */
+  /** El tirador o artillero enemigo despejado más a mano, con preferencia por la artillería. Las piezas pesadas no van a buscarlo. */
   private findClear(i: number, w: Weapon): number {
     let best = -1, score = Infinity
     for (let j = 0; j < this.n; j++) {
-      if (this.team[j] === this.team[i] || this.state[j] > St.Flee) continue
+      // La infantería que espera su turno en la refriega no es retaguardia.
+      if (this.team[j] === this.team[i] || this.state[j] !== St.Fight || WEAPONS[this.weapon[j]].kind === 'melee') continue
       const d = Math.hypot(this.x[j] - this.x[i], this.z[j] - this.z[i])
       if (w.engine && d > w.range * 0.8) continue
-      const s = d * (WEAPONS[this.weapon[j]].engine ? 0.5 : this.state[j] === St.Flee ? 2 : 1) * (0.85 + this.rnd() * 0.3)
+      const s = d * (WEAPONS[this.weapon[j]].engine ? 0.5 : 1) * (0.85 + this.rnd() * 0.3)
       if (s < score && this.isClear(i, j)) { score = s; best = j }
     }
     return best
