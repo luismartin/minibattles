@@ -1,0 +1,235 @@
+import type * as THREE from 'three'
+import { DT, St, type Sim } from '../sim/sim'
+import type { Terrain } from '../sim/terrain'
+import { KNIFE, WEAPONS } from '../sim/weapons'
+
+/** Piezas por soldado además del tronco: cabeza, dos brazos, dos piernas y carcaj. */
+export const LIMBS = 6
+/** Objetos en las manos: el arma y, con el arco, la flecha. */
+export const HELD = 2
+
+/** Medidas en metros; en pie suman 1,8. Todo se coloca respecto a la cadera. */
+const LEG = 0.78, TRUNK = 0.66, HEAD = 0.36, SHOULDER = 0.56, ARM = 0.66, THICK = 0.3
+/** Lado del cuerpo en el eje transversal. */
+const RIGHT = -1, LEFT = 1
+
+export interface Buffers {
+  /** Un tronco por soldado, en su mismo índice; de lejos, el cuerpo entero menos la cabeza. */
+  trunk: Float32Array; trunkColor: Float32Array
+  limbs: Float32Array; limbsColor: Float32Array
+  held: Float32Array
+  shields: Float32Array; shieldsColor: Float32Array
+}
+
+/**
+ * Ejes del cuerpo y posición de la cadera: transversal (x, z), arriba (x, y, z), delante (x, y, z) y cadera (x, y, z).
+ * En una tabla de números porque es bastante más rápido que en variables sueltas, y se usa miles de veces por imagen.
+ */
+const A = new Float64Array(11)
+function stand(yaw: number, lean: number) {
+  const sy = Math.sin(yaw), cy = Math.cos(yaw), s = Math.sin(lean), c = Math.cos(lean)
+  A[0] = cy; A[1] = -sy
+  A[2] = s * sy; A[3] = c; A[4] = s * cy
+  A[5] = c * sy; A[6] = -s; A[7] = c * cy
+}
+/** Escribe una pieza a partir de sus tres ejes ya escalados y su centro, todo en coordenadas del cuerpo. */
+function write(m: Float32Array, n: number, ax: number, ay: number, az: number, bx: number, by: number, bz: number, cx: number, cy: number, cz: number, x: number, y: number, z: number) {
+  const o = n * 16
+  m[o] = A[0] * ax + A[2] * ay + A[5] * az; m[o + 1] = A[3] * ay + A[6] * az; m[o + 2] = A[1] * ax + A[4] * ay + A[7] * az; m[o + 3] = 0
+  m[o + 4] = A[0] * bx + A[2] * by + A[5] * bz; m[o + 5] = A[3] * by + A[6] * bz; m[o + 6] = A[1] * bx + A[4] * by + A[7] * bz; m[o + 7] = 0
+  m[o + 8] = A[0] * cx + A[2] * cy + A[5] * cz; m[o + 9] = A[3] * cy + A[6] * cz; m[o + 10] = A[1] * cx + A[4] * cy + A[7] * cz; m[o + 11] = 0
+  m[o + 12] = A[8] + A[0] * x + A[2] * y + A[5] * z; m[o + 13] = A[9] + A[3] * y + A[6] * z; m[o + 14] = A[10] + A[1] * x + A[4] * y + A[7] * z; m[o + 15] = 1
+}
+/** Bloque girado respecto al cuerpo; el cabeceo positivo baja la punta. */
+function block(m: Float32Array, n: number, x: number, y: number, z: number, yaw: number, pitch: number, w: number, h: number, l: number) {
+  const sy = Math.sin(yaw), cy = Math.cos(yaw), s = Math.sin(pitch), c = Math.cos(pitch)
+  write(m, n, cy * w, 0, -sy * w, s * sy * h, c * h, s * cy * h, c * sy * l, -s * l, c * cy * l, x, y, z)
+}
+/** Brazo o pierna: sale de una articulación hacia un punto, sin pasar de su largo. */
+function limb(m: Float32Array, n: number, x: number, y: number, z: number, tx: number, ty: number, tz: number, t: number, max: number) {
+  let dx = tx - x, dy = ty - y, dz = tz - z
+  const d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1, l = Math.min(max, Math.max(0.25, d))
+  dx /= d; dy /= d; dz /= d
+  const q = Math.sqrt(Math.max(1e-4, 1 - dx * dx)), ay = (-dx * dy) / q, az = (-dx * dz) / q
+  write(m, n, q * t, ay * t, az * t, (dy * az - dz * ay) * t, (dz * q - dx * az) * t, (dx * ay - dy * q) * t, dx * l, dy * l, dz * l, x + (dx * l) / 2, y + (dy * l) / 2, z + (dz * l) / 2)
+}
+
+const clamp = (v: number) => Math.max(0, Math.min(1, v))
+
+/**
+ * Soldados como figuras de bloques articuladas. Solo lee la simulación: los gestos salen de lo que ya pasa en ella.
+ * `a`: fracción entre el paso anterior y el actual; `near`: ¿merece ese soldado el detalle, o basta con cabeza y cuerpo?
+ */
+export function drawSoldiers(sim: Sim, a: number, T: Terrain, colors: THREE.Color[], near: (x: number, y: number, z: number) => boolean, out: Buffers, max: number) {
+  const n = Math.min(sim.n, max), back = (1 - a) * DT, time = sim.time - back
+  let limbs = 0, held = 0, shields = 0
+  for (let i = 0; i < n; i++) {
+    const s = sim.state[i], w = WEAPONS[sim.weapon[i]], b = sim.mount[i], flying = sim.air[i] === 1, fallen = s >= St.Dying && !flying
+    const x = sim.px[i] + (sim.x[i] - sim.px[i]) * a, z = sim.pz[i] + (sim.z[i] - sim.pz[i]) * a
+    let y = sim.py[i] + (sim.y[i] - sim.py[i]) * a, tilt = sim.ptilt[i] + (sim.tilt[i] - sim.ptilt[i]) * a, yaw = sim.heading[i]
+    // `hit`: 1 en el momento del golpe o del disparo, y baja a 0 en un cuarto de segundo.
+    const hit = sim.lunge[i] > 0 ? Math.min(1, sim.lunge[i] + back * 4) : 0
+    const duel = sim.mate[i] >= 0 && !flying && !fallen, melee = w.kind === 'melee', full = near(x, y, z)
+    const speed = flying || fallen ? 0 : Math.sqrt(sim.vx[i] ** 2 + sim.vz[i] ** 2), v = Math.min(1, speed / 3)
+    const step = time * (s === St.Wounded ? 4 : 9) + i
+    if (fallen) {
+      if (s === St.Dying) { tilt += Math.sin(time * 4 + i) * 0.05; yaw += Math.sin(time * 2.3 + i * 1.7) * 0.09 } // estertor leve
+    } else if (!flying) {
+      if (b) y += Math.abs(Math.sin(b.gait * (b.kind.id === 'horse' ? 0.8 : 0.55))) * 0.14 * v
+      else y += Math.abs(Math.cos(step)) * 0.1 * v
+      tilt += hit * (duel ? 0.1 : melee ? 0.22 : -0.08)
+    }
+    if (!flying && !T.flat && Math.abs(tilt) > 0.8) { // tumbado: se amolda a la cuesta
+      const fx = Math.sin(yaw), fz = Math.cos(yaw)
+      tilt -= Math.atan((T.height(x + fx, z + fz) - T.height(x - fx, z - fz)) / 2)
+    }
+
+    // En pie se inclina de cintura para arriba; al caer o por los aires, el cuerpo va de una pieza.
+    const lean = b ? 0 : flying ? tilt : tilt * clamp((Math.abs(tilt) - 0.5) / 0.6)
+    A[8] = x; A[10] = z
+    // A caballo va sentado sobre el lomo.
+    A[9] = y + (b ? (b.kind.id === 'horse' ? 0.78 : 0.4) : Math.abs(Math.cos(lean)) * LEG + Math.abs(Math.sin(lean)) * (THICK / 2))
+
+    const base = colors[sim.team[i]], o = i * 3
+    // Los caídos se apagan hacia el gris para que se lea quién sigue en pie.
+    const k = s === St.Dead ? 0.62 : s === St.Dying ? 0.4 : s === St.Wounded ? 0.2 : 0, q = s === St.Dead ? 0.3 : 0.45
+    const r = base.r + (q - base.r) * k, g = base.g + (q - base.g) * k, bl = base.b + (q - base.b) * k
+    out.trunkColor[o] = r; out.trunkColor[o + 1] = g; out.trunkColor[o + 2] = bl
+    /** Todo el cuerpo es del color del bando; brazos y piernas, un punto más oscuros para que se distingan. */
+    const paint = (tone: number) => { const c = limbs * 3; out.limbsColor[c] = r * tone; out.limbsColor[c + 1] = g * tone; out.limbsColor[c + 2] = bl * tone }
+
+    if (full) {
+      stand(yaw, lean)
+      const guard = duel && v < 0.6 ? 1 : 0
+      for (let side = RIGHT; side <= LEFT; side += 2) {
+        let fx = side * 0.14, fy = -LEG, fz = 0
+        if (fallen) { // despatarrado, cada uno a su manera
+          fx = side * (0.18 + ((i * 7) % 5) * 0.05)
+          if (s === St.Dying && side === LEFT) fx += Math.sin(time * 2 + i) * 0.08
+        } else if (flying) { fx = side * 0.3; fz = Math.sin(time * 9 + i + side) * 0.35 }
+        else if (b?.kind.id === 'horse') { fx = side * 0.42; fz = 0.22 }
+        else if (b) { fx = side * 0.24; fy = -0.12; fz = LEG }
+        else {
+          // El herido arrastra la izquierda; en guardia, una delante y otra detrás.
+          const swing = Math.sin(step) * side * v * (s === St.Wounded ? (side === LEFT ? 0.2 : 0.9) : 0.75) * (1 - guard) + guard * side * (0.3 + hit * 0.25)
+          fy = -Math.cos(swing) * LEG; fz = Math.sin(swing) * LEG
+        }
+        paint(0.8)
+        limb(out.limbs, limbs++, b?.kind.id === 'horse' ? side * 0.36 : side * 0.14, 0, 0, fx, fy, fz, 0.21, LEG)
+      }
+    }
+
+    stand(yaw, tilt)
+    if (full) block(out.trunk, i, 0, TRUNK / 2, 0, 0, 0, 0.5, TRUNK, THICK)
+    else {
+      const low = b ? 0 : LEG
+      block(out.trunk, i, 0, (TRUNK - low) / 2, 0, 0, 0, 0.62, TRUNK + low, 0.36)
+    }
+    const nod = s === St.Wounded ? 0.35 : 0
+    paint(1)
+    block(out.limbs, limbs++, 0, TRUNK + HEAD / 2 + 0.01, nod * 0.2, 0, nod, 0.34, HEAD, 0.34)
+    if (full && w.id === 'arco') {
+      const c = limbs * 3
+      out.limbsColor[c] = 0.2; out.limbsColor[c + 1] = 0.12; out.limbsColor[c + 2] = 0.06
+      block(out.limbs, limbs++, -0.08, 0.4, -THICK / 2 - 0.08, 0, 0.2, 0.2, 0.62, 0.15)
+    }
+
+    // Manos, y el arma en la derecha: hacia dónde apunta y cuánto queda su centro por delante de la mano.
+    const size = duel && !melee ? WEAPONS[KNIFE].size : w.size, ww = size[0], wh = size[1], wl = size[2], long = w.id === 'pica'
+    const swing = Math.sin(step) * v * 0.35
+    let rx = RIGHT * 0.36, ry = -0.04, rz = 0.08 - swing, lx = LEFT * 0.36, ly = -0.04, lz = 0.08 + swing
+    let aim = 0, dip = 0, ahead = wl * 0.4, armed = wl > 0 && !w.engine
+    if (fallen) {
+      rx = RIGHT * 0.75; ry = 0.4 + ((i * 3) % 7) * 0.09; lx = LEFT * 0.7; ly = 0.2 + ((i * 5) % 9) * 0.08; rz = lz = 0
+      if (s === St.Dying) ly += Math.sin(time * 2.6 + i) * 0.2
+      armed = false
+      if (wl > 0 && !w.engine) { // arma caída junto al cuerpo
+        const oy = A[9]
+        stand(0, 0)
+        A[8] = x + Math.cos(yaw) * 0.6; A[9] = y + Math.max(wh, ww) / 2 + 0.05; A[10] = z - Math.sin(yaw) * 0.6
+        block(out.held, held++, 0, 0, 0, yaw + (i % 7) * 0.4, wh > wl ? Math.PI / 2 : 0, ww, wh, wl)
+        A[8] = x; A[9] = oy; A[10] = z
+        stand(yaw, tilt)
+      }
+    } else if (flying) { // brazos en aspa
+      rx = RIGHT * 0.7; lx = LEFT * 0.7; ry = 0.6 + Math.sin(time * 11 + i) * 0.4; ly = 0.6 - Math.sin(time * 11 + i) * 0.4
+    } else if (s === St.Wounded) { // una mano en la herida y el arma a rastras
+      lx = 0.04; ly = 0.22; lz = 0.24
+      dip = wl > 1.5 ? -1 : 0.55
+    } else if (s === St.Flee && !sim.cornered[i]) dip = wl > 1.5 ? -1 : 0.5 // corre, sin intención de usarla
+    else if (duel && !long) { // esgrima: el arma va de un lado a otro y se cruza con la del rival en cada lance
+      const side = sim.bout[i] & 1 ? 1 : -1
+      if (wl) {
+        rx = RIGHT * 0.2 + side * 0.14; ry = 0.42 + hit * 0.1; rz = 0.38 + hit * 0.2
+        aim = side * (0.7 - hit * 0.5) + Math.sin(time * 5 + i) * 0.1; dip = -0.75 + hit * 0.55
+        lx = LEFT * 0.42; ly = 0.25; lz = 0.2 // la otra, abierta, equilibra
+      } else { // puños: golpea una vez con cada uno
+        rx = RIGHT * 0.16; ry = ly = 0.52; lx = LEFT * 0.16
+        rz = 0.32 + (side > 0 ? hit * 0.34 : 0); lz = 0.32 + (side < 0 ? hit * 0.34 : 0)
+      }
+    } else if (long) { // a dos manos si no lleva escudo
+      const push = hit * 0.3
+      rx = RIGHT * 0.26; ry = 0.3; rz = 0.05 + push; lx = RIGHT * 0.1; ly = 0.32; lz = 0.42 + push
+      ahead = duel ? 0.7 : 1
+    } else if (melee) {
+      if (wl) { rx = RIGHT * 0.36; ry = 0.55 - hit * 0.25; rz = 0.3 + hit * 0.3; dip = -0.9 + hit * 1.3 }
+      else if (hit) { rx = RIGHT * 0.2; ry = 0.5; rz = 0.3 + hit * 0.35; lx = LEFT * 0.2; ly = 0.45; lz = 0.3 }
+    } else if (w.engine) { // manos en la pieza; con el tiro, se tapa los oídos
+      rx = RIGHT * (0.3 - hit * 0.08); lx = LEFT * (0.3 - hit * 0.08); ry = ly = 0.2 + hit * 0.62; rz = lz = 0.5 * (1 - hit)
+    } else {
+      const t = sim.target[i], ready = t >= 0 && speed < 0.4
+      if (w.id === 'arco') {
+        // Tensa en el último segundo y medio, y apunta más alto cuanto más lejos esté el blanco.
+        const draw = ready && !hit ? clamp(1 - sim.cool[i] / 1.5) : 0, far = ready ? clamp(Math.hypot(sim.x[t] - x, sim.z[t] - z) / w.range) : 0
+        dip = ready ? -0.1 - far * 0.6 : 0.5
+        const c = Math.cos(dip), sn = -Math.sin(dip)
+        lx = LEFT * 0.1; ly = 0.5 + sn * 0.6; lz = c * 0.6
+        const pull = 0.5 - draw * 0.55
+        if (ready) { rx = RIGHT * (0.02 + draw * 0.16); ry = 0.52 + sn * pull; rz = c * pull }
+        block(out.held, held++, lx, ly, lz, 0, dip, ww, wh, wl)
+        if (full && draw > 0.05) block(out.held, held++, lx * 0.4 + rx * 0.6, ry + sn * 0.42, rz + c * 0.42, 0, dip, 0.05, 0.05, 0.85)
+        armed = false
+      } else if (w.id === 'lanza' || w.id === 'granada') { // brazo atrás, y la suelta por encima del hombro
+        const cock = ready && !hit ? clamp(1 - sim.cool[i] / 0.8) : 0
+        rx = RIGHT * 0.4; ry = 0.3 + cock * 0.55 + hit * 0.35; rz = 0.25 - cock * 0.45 + hit * 0.35
+        dip = -0.25 - cock * 0.15; ahead = 0.1
+        armed = hit < 0.2 // acaba de soltarla
+        if (ready) { ly = 0.5; lz = 0.4 }
+      } else { // de fuego, a dos manos: encarada si está quieto, terciada si anda
+        const up = w.id === 'bazooka' ? 0.8 : 0.5, kick = hit * 0.1
+        rx = RIGHT * 0.2; ry = up - 0.1; rz = 0.22 - kick; lx = RIGHT * 0.02; ly = up - 0.12; lz = 0.52 - kick
+        dip = ready ? -hit * 0.06 : 0.3; ahead = w.id === 'bazooka' ? 0 : wl * 0.2
+        const c = Math.cos(dip) * ahead
+        block(out.held, held++, RIGHT * 0.2, up, 0.22 - kick + c, 0, dip, ww, wh, wl)
+        armed = false
+      }
+    }
+    if (armed) {
+      const c = Math.cos(dip) * ahead
+      block(out.held, held++, rx + Math.sin(aim) * c, ry - Math.sin(dip) * ahead, rz + Math.cos(aim) * c, aim, dip, ww, wh, wl)
+    }
+
+    if (sim.shield[i]) {
+      if (fallen) { // tirado al lado
+        const oy = A[9]
+        stand(0, 0)
+        A[8] = x - Math.cos(yaw) * 0.75; A[9] = y + 0.07; A[10] = z + Math.sin(yaw) * 0.75
+        block(out.shields, shields, 0, 0, 0, yaw + (i % 5) * 0.5, Math.PI / 2, 0.6, 0.85, 0.09)
+        A[8] = x; A[9] = oy; A[10] = z
+        stand(yaw, tilt)
+      } else { // por delante; en el duelo se cierra y sube a parar
+        lx = LEFT * (duel ? 0.22 : 0.3); ly = 0.3 + (duel ? hit * 0.14 : 0); lz = 0.36
+        block(out.shields, shields, lx, ly - 0.06, lz + 0.07, 0, 0, 0.6, 0.85, 0.09)
+      }
+      const c = shields++ * 3, add = fallen ? 0.12 : 0.3
+      out.shieldsColor[c] = r * 0.6 + add; out.shieldsColor[c + 1] = g * 0.6 + add; out.shieldsColor[c + 2] = bl * 0.6 + add
+    }
+    if (full) {
+      paint(0.9)
+      limb(out.limbs, limbs++, RIGHT * 0.33, SHOULDER, 0, rx, ry, rz, 0.16, ARM)
+      paint(0.9)
+      limb(out.limbs, limbs++, LEFT * 0.33, SHOULDER, 0, lx, ly, lz, 0.16, ARM)
+    }
+  }
+  return { bodies: n, limbs, held, shields }
+}

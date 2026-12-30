@@ -52,6 +52,7 @@ Están en [REGLAS.md](REGLAS.md), cada una con sus pruebas. Una regla nueva se a
   - `terrain.ts` y `board.ts`: relieve, obstáculos, caminos, aldeas y tamaño del tablero.
   - `formation.ts`: reparto de las tropas.
 - `src/view/`: dibujo con Three.js, cámara y controles.
+  - `soldiers.ts`: las figuras y sus gestos, sacados de lo que pasa en la simulación.
 - `src/main.ts`: editor y bucle principal.
 - `test/`: pruebas de la simulación y de la interfaz.
 - `tools/`: el medidor de equilibrio.

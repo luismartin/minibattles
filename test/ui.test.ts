@@ -4,11 +4,13 @@ import { beforeAll, describe, expect, it, vi } from 'vitest'
 import html from '../index.html?raw'
 import css from '../src/style.css?raw'
 import { BOARD, HALF_X, HALF_Z } from '../src/sim/board'
-import { St, type Sim } from '../src/sim/sim'
+import { Sim, St } from '../src/sim/sim'
 import type { Squad } from '../src/sim/formation'
+import { FLAT, Terrain } from '../src/sim/terrain'
 import { WEAPONS } from '../src/sim/weapons'
 import { PRESETS } from '../src/presets'
 import type { View } from '../src/view/scene'
+import { drawSoldiers, HELD, LIMBS } from '../src/view/soldiers'
 
 // La aplicación de verdad, salvo la tarjeta gráfica.
 vi.mock('three', async original => {
@@ -360,3 +362,105 @@ describe('interfaz', () => {
   }, 60000)
 })
 
+describe('figuras de los soldados', () => {
+  const team = [new THREE.Color(1, 0.2, 0.1), new THREE.Color(0.1, 0.3, 1)]
+  /** Dos soldados en llano, uno por bando y cara a cara, y sus piezas ya dibujadas. */
+  const pair = (weapon = 'espada', extra: Partial<Squad> = {}) => {
+    const squads: Squad[] = ([0, 1] as const).map(t => ({ id: t, team: t, weapon, count: 1, rect: { x0: t * 10 - 5, x1: t * 10 - 5, z0: 0, z1: 0 }, ...extra }))
+    return new Sim({ squads, terrain: new Terrain(FLAT), friendlyFire: false, fleeRatio: 3, seed: 1 })
+  }
+  const draw = (sim: Sim, near = true) => {
+    const f = (k: number) => new Float32Array(sim.n * k)
+    const out = { trunk: f(16), trunkColor: f(3), limbs: f(16 * LIMBS), limbsColor: f(3 * LIMBS), held: f(16 * HELD), shields: f(16), shieldsColor: f(3) }
+    const n = drawSoldiers(sim, 1, sim.terrain, team, () => near, out, sim.n)
+    const box = (m: Float32Array, i: number) => new THREE.Box3(new THREE.Vector3(-0.5, -0.5, -0.5), new THREE.Vector3(0.5, 0.5, 0.5)).applyMatrix4(new THREE.Matrix4().fromArray(m, i * 16))
+    // Piezas por soldado con detalle: pierna derecha, pierna izquierda, cabeza, brazo derecho y brazo izquierdo.
+    const each = n.limbs / sim.n, parts = (i: number) => Array.from({ length: each }, (_, k) => box(out.limbs, i * each + k))
+    const whole = (i: number) => parts(i).reduce((a, b) => a.union(b), box(out.trunk, i))
+    return { ...out, n, box, parts, whole }
+  }
+
+  it('R66 llevan cabeza, dos brazos y dos piernas, y de pie miden lo de siempre', () => {
+    const d = draw(pair())
+    expect(d.n).toEqual({ bodies: 2, limbs: 10, held: 2, shields: 0 })
+    const { min, max } = d.whole(0)
+    expect(min.y).toBeCloseTo(0, 1); expect(max.y).toBeCloseTo(1.8, 1)
+    // Ninguna pieza sale del revés ni deformada.
+    for (let k = 0; k < 10; k++) expect(new THREE.Matrix4().fromArray(d.limbs, k * 16).determinant()).toBeGreaterThan(0)
+  })
+
+  it('R66 todo el cuerpo es del color del bando, sin petos', () => {
+    const d = draw(pair())
+    for (let i = 0; i < 2; i++) {
+      const c = team[i]
+      expect([...d.trunkColor.slice(i * 3, i * 3 + 3)].map(v => +v.toFixed(3))).toEqual([c.r, c.g, c.b])
+      for (let k = i * 5; k < i * 5 + 5; k++) {
+        const tone = d.limbsColor[k * 3] / c.r
+        expect(tone).toBeGreaterThan(0.7); expect(tone).toBeLessThanOrEqual(1.001)
+        expect(d.limbsColor[k * 3 + 1] / c.g).toBeCloseTo(tone, 3); expect(d.limbsColor[k * 3 + 2] / c.b).toBeCloseTo(tone, 3)
+      }
+    }
+  })
+
+  it('R66 los gestos siguen a la simulación: andar, batirse, tensar el arco, cojear y caer', () => {
+    const [LEG_R, LEG_L, , ARM_R, ARM_L] = [0, 1, 2, 3, 4]
+    const mid = (b: THREE.Box3) => b.getCenter(new THREE.Vector3())
+    const s = pair(), still = draw(s).parts(0)
+    s.vx[0] = 3; s.time = 0.17
+    const walk = draw(s).parts(0)
+    expect(Math.abs(mid(walk[LEG_R]).x - mid(walk[LEG_L]).x)).toBeGreaterThan(0.3)
+    expect(Math.abs(mid(still[LEG_R]).x - mid(still[LEG_L]).x)).toBeLessThan(0.05)
+    // En el lance, el brazo del arma se lanza hacia el rival.
+    s.vx[0] = 0; s.mate[0] = 1; s.mate[1] = 0; s.heading[0] = Math.PI / 2
+    const guard = draw(s).parts(0); s.lunge[0] = 1
+    expect(mid(draw(s).parts(0)[ARM_R]).x).toBeGreaterThan(mid(guard[ARM_R]).x + 0.05)
+    // El herido se dobla; el muerto queda tendido.
+    const w = pair(); w.state[0] = St.Wounded; w.tilt[0] = w.ptilt[0] = 0.5
+    expect(draw(w).whole(0).max.y).toBeLessThan(1.75)
+    w.state[0] = St.Dead; w.tilt[0] = w.ptilt[0] = Math.PI / 2
+    expect(draw(w).whole(0).max.y).toBeLessThan(0.6)
+    // El arco se sostiene con la izquierda; la derecha retrocede al tensar y aparece la flecha.
+    const a = pair('arco'); a.heading[0] = Math.PI / 2; a.target[0] = 1; a.target[1] = 0; a.cool.fill(3)
+    const loose = draw(a); a.cool.fill(0)
+    const drawn = draw(a), right = 4 // el carcaj va antes que los brazos
+    expect(drawn.n.held).toBe(loose.n.held + 2)
+    expect(mid(drawn.parts(0)[right]).x).toBeLessThan(mid(loose.parts(0)[right]).x - 0.1)
+    expect(ARM_L).toBe(4)
+  })
+
+  it('R47 R66 el escudo va por delante, en el brazo contrario al del arma', () => {
+    const s = pair('espada', { shield: true }); s.heading[0] = Math.PI / 2
+    const d = draw(s), c = d.box(d.shields, 0).getCenter(new THREE.Vector3()), arms = d.parts(0).slice(3).map(b => b.getCenter(new THREE.Vector3()))
+    expect(d.n.shields).toBe(2)
+    expect(c.x).toBeGreaterThan(s.x[0] + 0.2)
+    expect(c.distanceTo(arms[1])).toBeLessThan(c.distanceTo(arms[0]))
+  })
+
+  it('R29 R66 los jinetes van sentados sobre el lomo, con las piernas a los lados', () => {
+    const s = pair('espada', { mount: 'horse' }), d = draw(s), [r, l] = d.parts(0), lomo = 1.5
+    expect(d.box(d.trunk, 0).min.y).toBeGreaterThan(lomo - 0.1)
+    expect(r.min.y).toBeLessThan(lomo - 0.3); expect(r.min.y).toBeGreaterThan(0.3)
+    expect(r.getCenter(new THREE.Vector3()).distanceTo(l.getCenter(new THREE.Vector3()))).toBeGreaterThan(0.6)
+  })
+
+  it('R39 R66 de lejos se quedan en cabeza y cuerpo, y de cerca solo llevan detalle los que se ven', () => {
+    set($<HTMLSelectElement>('size'), '1'); set($<HTMLSelectElement>('preset'), '2')
+    mb.view.unframe(); (mb.view as unknown as { goal: null }).goal = null
+    mb.view.look.set(0, 0, 0)
+    const n = mb.sim.n, count = (zoom: number) => { mb.view.setZoom(zoom); tick(16); return mesh('limbs').count }
+    expect(count(1)).toBe(n)
+    const all = count(1.5), close = count(7)
+    expect(all).toBeGreaterThan(n * 4)
+    expect(close).toBeGreaterThan(n); expect(close).toBeLessThan(all * 0.6)
+  })
+
+  it('R17 R66 dibujar no cambia la batalla', () => {
+    const run = (look: boolean) => {
+      const squads: Squad[] = ([0, 1] as const).map(t => ({ id: t, team: t, weapon: t ? 'espada' : 'arco', count: 60, rect: { x0: t * 24 - 14, x1: t * 24 - 10, z0: -12, z1: 12 } }))
+      const s = new Sim({ squads, terrain: new Terrain(FLAT), friendlyFire: true, fleeRatio: 3, seed: 7 })
+      for (let k = 0; k < 600; k++) { s.step(); if (look) draw(s, k % 2 === 0) }
+      return [s.counts, [...s.x], [...s.hp], [...s.tilt]]
+    }
+    expect(run(true)).toEqual(run(false))
+  })
+})
