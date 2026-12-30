@@ -35,6 +35,10 @@ El juego queda en http://localhost:5188.
 - `npm test`: todas las reglas del juego, la interfaz y el rendimiento
 - `npm run build`: versión para publicar, en `dist/`
 
+## Publicación
+
+Cada cambio que llega a `main` se compila y se publica solo en https://luismartin.github.io/minibattles/ (`.github/workflows/pages.yml`). En el repositorio, *Settings → Pages → Source* tiene que estar en *GitHub Actions*.
+
 ## Reglas del juego
 
 Están en [REGLAS.md](REGLAS.md), cada una con sus pruebas. Una regla nueva se apunta ahí y se prueba con su código (por ejemplo, `R12`) en el título de la prueba; `test/reglas.test.ts` falla si falta alguna.
