@@ -124,6 +124,19 @@ describe('interfaz', () => {
     expect(mesh('shields').count).toBe(0)
   })
 
+  it('R62 la formación cerrada se elige en el panel, solo a pie y cuerpo a cuerpo', () => {
+    const weapon = () => all<HTMLSelectElement>('.team[data-t="0"] .squad select')[0], row = () => all('.team[data-t="0"] .squad')[0]
+    const box = () => [...row().querySelectorAll<HTMLInputElement>('input[type=checkbox]')][1]
+    set(weapon(), 'espada')
+    expect(box().checked).toBe(false); expect(mb.sim.tight[0]).toBe(0)
+    box().checked = true; box().dispatchEvent(new Event('change'))
+    expect(mb.sim.tight[0]).toBe(1)
+    set(weapon(), 'pica')
+    expect(box().checked).toBe(true); expect(mb.sim.tight[0]).toBe(1)
+    set(weapon(), 'rifle')
+    expect(box()).toBeUndefined()
+  })
+
   it('R25 R28 R41 daño amigo y cadencia de cada arma se eligen en el panel', () => {
     expect(mb.sim.cfg.pauses!.arco).toBe(7)
     for (const id of ['lanza', 'arco', 'rifle', 'metralleta', 'granada', 'bazooka', 'catapulta', 'catapulta-fuego', 'canon-bala', 'canon-granada', 'canon']) {

@@ -46,11 +46,14 @@ Todo lo que se ha pedido para Minibattles. Cada regla tiene al menos una prueba 
 - **R45** Quién gana un duelo depende de la eficacia del arma, el terreno, la moral y las heridas, con algo de azar.
 - **R46** En la refriega no se apelotonan: a un soldado lo acosan dos como mucho, y los demás esperan turno o buscan hueco.
 - **R47** Se puede dar escudo a las tropas con una mano libre. De frente aumenta mucho la defensa, en duelos y ante proyectiles; por la espalda no protege.
+- **R61** Sin formación cerrada, dos ejércitos que chocan se mezclan: muchos se cuelan entre las líneas enemigas y las parejas luchan separadas, con hueco alrededor.
+- **R62** Una tropa a pie puede luchar en formación cerrada, y entonces mantiene la línea. Los piqueros lo hacen salvo que se diga lo contrario.
 
 ## Arqueros
 
 - **R48** Los arqueros no dominan: en ejércitos mixtos no suelen quedar solo ellos. Las flechas pierden fuerza con la distancia.
-- **R49** Nadie dispara a quien cruza el arma con un compañero; si eso los deja sin blancos, muchos arqueros sacan el cuchillo y acuden.
+- **R49** Nadie dispara a quien cruza el arma con un compañero; si eso los deja sin blancos, algunos arqueros sacan el cuchillo y acuden.
+- **R63** Los tiradores que se quedan sin blanco limpio no esperan parados: si hay enemigos despejados detrás, como la artillería, rodean la refriega y se acercan hasta tenerlos a tiro.
 
 ## Artillería y fuego
 

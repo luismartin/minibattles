@@ -691,6 +691,34 @@ describe('cuerpo a cuerpo', () => {
     expect(near / seen).toBeLessThan(0.12)
   })
 
+  /** Cuánto se solapan los dos ejércitos, en metros, y distancia media de cada pareja a la más próxima. */
+  const melee = (tight: boolean) => {
+    let overlap = 0, gap = 0, pairs = 0
+    for (let seed = 1; seed <= 3; seed++) {
+      const s = new Sim({ squads: [{ ...squad(0, 'espada', 300, 10), tight }, { ...squad(1, 'espada', 300, 10), tight }], friendlyFire: true, fleeRatio: 2, seed })
+      while (s.time < 14) s.step()
+      const xs = [0, 1].map(t => [...s.x].filter((_, i) => s.team[i] === t && s.state[i] === St.Fight).sort((a, b) => a - b))
+      overlap += (xs[0][Math.floor(xs[0].length * 0.9)] - xs[1][Math.floor(xs[1].length * 0.1)]) / 3
+      const mid = [...s.mate].flatMap((m, i) => (m > i ? [[(s.x[i] + s.x[m]) / 2, (s.z[i] + s.z[m]) / 2]] : []))
+      for (const p of mid) { gap += Math.min(...mid.filter(q => q !== p).map(q => Math.hypot(p[0] - q[0], p[1] - q[1]))); pairs++ }
+    }
+    return { overlap, gap: gap / pairs }
+  }
+
+  it('R61 en orden abierto las líneas se mezclan y las parejas luchan con hueco alrededor', () => {
+    const m = melee(false)
+    expect(m.overlap).toBeGreaterThan(5)
+    expect(m.gap).toBeGreaterThan(2.5)
+  })
+
+  it('R62 en formación cerrada se mantiene la línea; las picas, por defecto', () => {
+    const m = melee(true)
+    expect(m.overlap).toBeLessThan(1)
+    expect(m.gap).toBeLessThan(2)
+    const s = new Sim({ squads: [squad(0, 'pica', 2), { ...squad(1, 'pica', 2), tight: false }, squad(0, 'espada', 2), { ...squad(1, 'arco', 2), tight: true }, { ...squad(0, 'espada', 2), tight: true, mount: 'horse' }], friendlyFire: true, fleeRatio: 2, seed: 1 })
+    expect([...s.tight]).toEqual([1, 1, 0, 0, 0, 0, 0, 0, 0, 0])
+  })
+
   it('R47 el escudo mejora mucho la defensa: en duelo, ante flechas de frente y no por la espalda', () => {
     const bare = duels('espada', 'espada'), guarded = duels('espada', 'espada', { shield: true })
     expect(guarded.rate).toBeGreaterThan(0.78)
@@ -754,6 +782,29 @@ describe('arqueros', () => {
     const knives = [...Array(20).keys()].filter(i => s.weapon[i] === WEAPONS.length - 1)
     expect(knives.length).toBeGreaterThan(5)
     expect(knives.every(i => i < 10)).toBe(true)
+  })
+
+  it('R63 sin blanco limpio, rodean la refriega y neutralizan la retaguardia despejada', () => {
+    for (const weapon of ['arco', 'rifle']) {
+      const s = new Sim({ squads: [{ ...squad(0, weapon, 20), id: 1 }, { ...squad(0, 'espada', 6), id: 2 }, { ...squad(1, 'espada', 6), id: 3 }, { ...squad(1, 'catapulta', 3), id: 4 }], friendlyFire: true, fleeRatio: 9, seed: 4 })
+      const lone = WEAPONS.find(w => w.id === weapon)!.range * 0.9
+      for (let i = 0; i < 20; i++) { s.x[i] = -30; s.z[i] = i - 10; s.brave[i] = 1; s.cool[i] = 1 }
+      for (let k = 0; k < 6; k++) { s.x[20 + k] = -0.8; s.x[26 + k] = 0.8; s.z[20 + k] = s.z[26 + k] = k * 3 - 7.5 }
+      for (let k = 0; k < 3; k++) { s.x[32 + k] = lone; s.z[32 + k] = k * 4 - 4 }
+      const guns = [32, 33, 34]
+      let hurt = 0, through = 0
+      for (let t = 0; t < 90 && guns.some(i => s.state[i] < St.Wounded); t += DT) {
+        s.step()
+        for (const i of guns) s.cool[i] = 9 // las catapultas no disparan
+        for (let i = 20; i < 32; i++) { s.hp[i] = 100; s.guard[i] = 1 } // los duelos no terminan
+        for (let i = 0; i < 20; i++) if (Math.abs(s.x[i]) < 1 && Math.abs(s.z[i]) < 7) through++
+        hurt = Math.max(hurt, [...s.quarry].filter(q => q >= 32).length)
+      }
+      expect(hurt, weapon).toBeGreaterThan(8)
+      expect(guns.every(i => s.state[i] >= St.Wounded), weapon).toBe(true)
+      expect(through, weapon).toBe(0)
+      expect([20, 21, 22, 23, 24, 25].every(i => s.state[i] === St.Fight), weapon).toBe(true)
+    }
   })
 })
 

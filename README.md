@@ -8,7 +8,7 @@ Es un prototipo con [Three.js](https://threejs.org) y TypeScript. Si convence, l
 
 ## Qué se puede hacer
 
-- **Ejércitos:** hasta 2000 soldados por bando, a pie, a caballo o en elefante, con armas que van de los puños a las catapultas y tres clases de cañón, y escudo para quien tenga una mano libre. Se colocan dibujando un rectángulo o al azar.
+- **Ejércitos:** hasta 2000 soldados por bando, a pie, a caballo o en elefante, con armas que van de los puños a las catapultas y tres clases de cañón, y escudo para quien tenga una mano libre. La infantería lucha en orden abierto o en formación cerrada. Se colocan dibujando un rectángulo o al azar.
 - **Terreno:** relieve, bosques, rocas, aldeas y caminos dibujados a mano, en tres tamaños de tablero.
 - **Reglas:** daño amigo, cuándo empieza a huir un ejército y cadencia de cada arma a distancia.
 - **Batalla:** pausa, velocidad de ¼× a 4×, encuadre de los ejércitos y pantalla completa.

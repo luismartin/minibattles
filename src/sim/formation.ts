@@ -3,7 +3,10 @@ import { mountInfo, type MountId } from './mounts'
 import { WEAPONS } from './weapons'
 
 export interface Rect { x0: number; z0: number; x1: number; z1: number }
-export interface Squad { id: number; team: 0 | 1; weapon: string; count: number; rect: Rect; mount?: MountId; shield?: boolean }
+export interface Squad { id: number; team: 0 | 1; weapon: string; count: number; rect: Rect; mount?: MountId; shield?: boolean; /** Formación cerrada; sin indicar, solo los piqueros. */ tight?: boolean }
+/** ¿Lucha en formación cerrada? Solo a pie y cuerpo a cuerpo. */
+export const isTight = (q: Pick<Squad, 'weapon' | 'mount' | 'tight'>) => canTight(q) && (q.tight ?? q.weapon === 'pica')
+export const canTight = (q: Pick<Squad, 'weapon' | 'mount'>) => (!q.mount || q.mount === 'foot') && WEAPONS.some(w => w.id === q.weapon && w.kind === 'melee')
 
 const MARGIN = 0.6
 

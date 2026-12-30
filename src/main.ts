@@ -1,4 +1,4 @@
-import { isEngine, randomLayout, type Rect, type Squad } from './sim/formation'
+import { canTight, isEngine, isTight, randomLayout, type Rect, type Squad } from './sim/formation'
 import { setBoard } from './sim/board'
 import { DT, Sim } from './sim/sim'
 import { Terrain, type Point, type TerrainConfig } from './sim/terrain'
@@ -11,10 +11,10 @@ const MAX_TEAM = 2000
 const NAMES = ['Bando A', 'Bando B']
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 
-type Row = [team: 0 | 1, weapon: string, count: number, x0: number, z0: number, x1: number, z1: number, mount?: MountId, shield?: boolean]
+type Row = [team: 0 | 1, weapon: string, count: number, x0: number, z0: number, x1: number, z1: number, mount?: MountId, shield?: boolean, tight?: boolean]
 const PRESETS: { name: string; rows: Row[] }[] = [
   { name: 'Choque de espadas', rows: [[0, 'espada', 300, -36, -30, -20, 30], [0, 'arco', 100, -50, -30, -42, 30], [1, 'espada', 300, 20, -30, 36, 30], [1, 'arco', 100, 42, -30, 50, 30]] },
-  { name: 'Muro de escudos', rows: [[0, 'espada', 250, -34, -30, -20, 30, 'foot', true], [0, 'arco', 80, -48, -28, -42, 28], [1, 'espada', 350, 20, -32, 36, 32], [1, 'arco', 120, 42, -30, 50, 30]] },
+  { name: 'Muro de escudos', rows: [[0, 'espada', 250, -34, -30, -20, 30, 'foot', true, true], [0, 'arco', 80, -48, -28, -42, 28], [1, 'espada', 350, 20, -32, 36, 32], [1, 'arco', 120, 42, -30, 50, 30]] },
   { name: 'Mil contra mil', rows: [[0, 'espada', 1000, -56, -42, -14, 42], [1, 'garrote', 1000, 14, -42, 56, 42]] },
   { name: 'Metralletas contra una turba', rows: [[0, 'metralleta', 50, -52, -30, -46, 30], [1, 'punos', 1000, 14, -42, 56, 42]] },
   { name: 'Asedio de artillería', rows: [[0, 'canon-bala', 14, -54, -34, -50, 34], [0, 'pica', 150, -40, -32, -34, 32], [1, 'espada', 500, 14, -38, 40, 38], [1, 'lanza', 120, 44, -32, 52, 32]] },
@@ -55,7 +55,7 @@ const SHOOTERS = WEAPONS.filter(w => w.kind !== 'melee')
 const pauses: Record<string, number> = Object.fromEntries(SHOOTERS.map(w => [w.id, w.cooldown]))
 
 function loadPreset(i: number) {
-  squads = PRESETS[i].rows.map(([team, weapon, count, x0, z0, x1, z1, mount, shield]) => ({ id: nextId++, team, weapon, count, mount: mount ?? 'foot', shield, rect: outward({ x0, z0, x1, z1 }, scale) }))
+  squads = PRESETS[i].rows.map(([team, weapon, count, x0, z0, x1, z1, mount, shield, tight]) => ({ id: nextId++, team, weapon, count, mount: mount ?? 'foot', shield, tight, rect: outward({ x0, z0, x1, z1 }, scale) }))
 }
 /** Aleja o acerca una formación al centro en proporción al tablero, sin cambiar su tamaño. */
 function outward(r: Rect, k: number): Rect {
@@ -138,7 +138,7 @@ function drawPanel() {
 function squadRow(q: Squad) {
   const weapon = el('select', { ariaLabel: 'Arma' }, ...WEAPONS.slice(0, KNIFE).map(w => el('option', { value: w.id, textContent: w.name })))
   weapon.value = q.weapon
-  weapon.onchange = () => { q.weapon = weapon.value; if (isEngine(q.weapon)) q.mount = 'foot'; drawPanel(); deploy() }
+  weapon.onchange = () => { q.weapon = weapon.value; q.tight = undefined; if (isEngine(q.weapon)) q.mount = 'foot'; drawPanel(); deploy() }
   const mount = el('select', { ariaLabel: 'Montura' }, el('option', { value: 'foot', textContent: 'A pie' }),
     ...Object.values(MOUNTS).map(m => el('option', { value: m.id, textContent: m.name })))
   mount.value = q.mount ?? 'foot'
@@ -147,6 +147,8 @@ function squadRow(q: Squad) {
   const free = WEAPONS.find(w => w.id === q.weapon)!.oneHand
   const shield = el('input', { type: 'checkbox', checked: free && !!q.shield, disabled: !free, ariaLabel: 'Escudo' })
   shield.onchange = () => { q.shield = shield.checked; deploy() }
+  const ranks = canTight(q), tight = el('input', { type: 'checkbox', checked: isTight(q), disabled: !ranks, ariaLabel: 'Formación cerrada' })
+  tight.onchange = () => { q.tight = tight.checked; deploy() }
   const count = el('input', { type: 'number', min: '1', max: String(room(q)), value: String(q.count), ariaLabel: 'Número de soldados' })
   const apply = () => {
     q.count = Math.max(1, Math.min(room(q), Math.floor(+count.value) || 1))
@@ -160,7 +162,8 @@ function squadRow(q: Squad) {
   const del = el('button', { textContent: 'Quitar' })
   del.onclick = () => { squads = squads.filter(o => o !== q); if (drawing === q.id) stopDrawing(); else drawPanel(); deploy() }
   return el('div', { className: 'squad' }, weapon, mount, count, place, del,
-    el('label', { className: 'check' }, shield, free ? 'Con escudo' : 'Sin mano libre para el escudo'))
+    el('label', { className: 'check' }, shield, free ? 'Con escudo' : 'Sin mano libre para el escudo'),
+    ranks ? el('label', { className: 'check' }, tight, 'En formación cerrada') : '')
 }
 
 /** Redondea el trazo a mano alzada (dos pasadas de Chaikin). */
