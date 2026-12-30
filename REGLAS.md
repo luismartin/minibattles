@@ -52,6 +52,15 @@ Todo lo que se ha pedido para Minibattles. Cada regla tiene al menos una prueba 
 - **R48** Los arqueros no dominan: en ejércitos mixtos no suelen quedar solo ellos. Las flechas pierden fuerza con la distancia.
 - **R49** Nadie dispara a quien cruza el arma con un compañero; si eso los deja sin blancos, muchos arqueros sacan el cuchillo y acuden.
 
+## Artillería y fuego
+
+- **R55** Hay tres niveles de cañón, de menos a más destructivo: de bala (siglos XVII a XIX), de granada y moderno.
+- **R56** La bala de cañón es maciza: no explota. Arrolla a varios en línea, rebota y pierde fuerza hasta pararse, sin atravesar los edificios.
+- **R57** Hay catapultas que lanzan rocas y otras que lanzan fuego, por encima de lo que estorbe.
+- **R58** Las casas y los árboles a los que alcanza el fuego pueden arder: se tiznan, acaban cayendo y pueden contagiar a lo que tengan muy cerca.
+- **R59** El fuego quema a quien pilla dentro, y los soldados se apartan de las llamas.
+- **R60** Si el artillero huye, cae o se queda sin munición, la pieza se queda donde estaba.
+
 ## Monturas
 
 - **R50** Una carga de caballería derriba a varios infantes en el primer choque.

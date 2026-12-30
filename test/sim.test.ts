@@ -968,3 +968,163 @@ describe('tablero ampliado al doble', () => {
     expect(ms[Math.floor(ms.length * 0.95)]).toBeLessThan(33)
   }, 60000)
 })
+
+describe('artillería y fuego', () => {
+  const W = (id: string) => WEAPONS.find(w => w.id === id)!
+  type Guts = { explode(x: number, y: number, z: number, w: object, t: number): void; ignite(p: object, t: number): void }
+  const guts = (s: Sim) => s as unknown as Guts
+  /** Tiradores quietos y blancos que no se mueven ni responden. */
+  const range = (id: string, guns: number, foes: number, seconds: number, extra: Partial<BattleConfig> = {}) => {
+    const s = battle([id, guns], ['punos', foes], { friendlyFire: false, ...extra }, 20)
+    for (let t = 0; t < seconds && s.winner < 0; t += DT) { for (let i = guns; i < s.n; i++) if (s.state[i] === St.Fight && !s.air[i]) s.timer[i] = 1; s.step() }
+    return s
+  }
+
+  it('R55 tres niveles de cañón: cada uno causa más bajas y más destrozos que el anterior', () => {
+    const down = (id: string) => [1, 2, 3].reduce((n, seed) => { const c = range(id, 8, 300, 40, { seed }).counts[1]; return n + c.start - c.fight - c.flee }, 0)
+    const kills = ['canon-bala', 'canon-granada', 'canon'].map(down)
+    console.log('bajas por nivel de cañón', kills)
+    expect(kills[0]).toBeGreaterThan(15)
+    expect(kills[1]).toBeGreaterThan(kills[0] * 1.3)
+    expect(kills[2]).toBeGreaterThan(kills[1] * 1.3)
+    const siege = ['canon-bala', 'canon-granada', 'canon'].map(id => W(id).siege)
+    expect(siege).toEqual([...siege].sort((a, b) => a - b))
+  })
+
+  /** Un solo disparo de cañón de bala a lo largo de una fila. */
+  const volley = (setup?: (s: Sim) => void, terrain?: Terrain) => {
+    const s = battle(['canon-bala', 1], ['punos', 8], { friendlyFire: false, terrain })
+    s.x[0] = -30; s.z[0] = 0
+    for (let i = 1; i < s.n; i++) { s.x[i] = i * 1.5; s.z[i] = 0 }
+    s.cool[0] = 0; s.ammo[0] = 1
+    setup?.(s)
+    let blasts = 0, bounces = 0, prev = 0
+    for (let t = 0; t < 12; t += DT) {
+      for (let i = 1; i < s.n; i++) s.timer[i] = 1
+      s.step(); blasts += s.blasts.length; s.blasts.length = 0
+      if (s.shots) { if (prev < 0 && s.svy[0] > 0) bounces++; prev = s.svy[0] }
+    }
+    return { s, blasts, bounces }
+  }
+
+  it('R56 la bala arrolla a varios en línea, rebota y se para, sin explotar', () => {
+    let hit = 0
+    for (let k = 0; k < 6; k++) {
+      const { s, blasts, bounces } = volley(s => { for (let j = 0; j < k; j++) s.rnd() })
+      hit = Math.max(hit, [...s.hp].slice(1).filter(h => h < 100).length)
+      expect(blasts).toBe(0)
+      expect(bounces).toBeGreaterThan(0)
+      expect(s.shots).toBe(0)
+      expect(s.stuck.length).toBe(1)
+    }
+    expect(hit).toBeGreaterThanOrEqual(3)
+  })
+
+  it('R56 un edificio detiene la bala, que lo daña', () => {
+    const terrain = new Terrain({ seed: 3, relief: 0, trees: 0, rocks: 0, houses: 1 }), h = terrain.props[0], hp = h.hp
+    const side = h.x > 0 ? -1 : 1, s = battle(['canon-bala', 1], ['punos', 1], { terrain })
+    s.x[0] = h.x + side * (h.hw + 18); s.z[0] = s.z[1] = h.z; s.x[1] = h.x - side * (h.hw + 3)
+    s.cool[0] = 0; s.ammo[0] = 1
+    for (let t = 0; t < 10; t += DT) { s.timer[1] = 1; s.step(); expect(s.blasts.length).toBe(0) }
+    expect(h.hp).toBeLessThan(hp)
+    expect(s.hp[1]).toBe(100)
+    expect((s.stuck[0].x - h.x) * side).toBeGreaterThan(0)
+  })
+
+  it('R57 las catapultas lanzan rocas macizas y fuego, con tiro alto', () => {
+    for (const id of ['catapulta', 'catapulta-fuego']) {
+      const s = battle([id, 6], ['punos', 200], { friendlyFire: false }, 20)
+      let top = 0, blazes = 0, blasts = 0
+      run(s, 30, () => { for (let k = 0; k < s.shots; k++) top = Math.max(top, s.sy[k]); blazes = Math.max(blazes, s.blazes.length); blasts += s.blasts.length; s.blasts.length = 0; for (let i = 6; i < s.n; i++) if (s.state[i] === St.Fight && !s.air[i]) s.timer[i] = 1 })
+      expect(top).toBeGreaterThan(8)
+      expect(s.counts[1].fight).toBeLessThan(195)
+      if (id === 'catapulta') { expect(blasts).toBe(0); expect(blazes).toBe(0); expect(s.stuck.length).toBeGreaterThan(0) } else expect(blazes).toBeGreaterThan(0)
+    }
+  })
+
+  it('R58 casas y árboles alcanzados por el fuego arden, se tiznan y caen; con una explosión normal no', () => {
+    let caught = 0
+    for (const what of ['house', 'tree'] as const) for (let seed = 1; seed <= 10; seed++) {
+      const terrain = new Terrain({ seed: 3, relief: 0, trees: what === 'tree' ? 1 : 0, rocks: 0, houses: what === 'house' ? 1 : 0 }), p = terrain.props[0]
+      const s = battle(['punos', 1], ['punos', 1], { terrain, seed })
+      guts(s).explode(p.x - p.hw - 0.4, 0.5, p.z, W('granada'), 0)
+      expect(p.burning).toBe(false)
+      if (p.down) terrain.restore()
+      guts(s).explode(p.x - p.hw - 0.4, 0.5, p.z, W('catapulta-fuego'), 0)
+      if (!p.burning) continue
+      caught++
+      let charred = false
+      for (let t = 0; t < 60; t += DT) { s.x[0] = s.x[1] = -50; s.hp.fill(1e6); s.step(); if (p.charred && !p.down) charred = true }
+      expect(charred).toBe(true); expect(p.down).toBe(true)
+      expect(s.blazes.length).toBe(0); expect(p.burning).toBe(false)
+      terrain.restore()
+      expect(p.charred || p.down).toBe(false)
+    }
+    expect(caught).toBeGreaterThan(10)
+  })
+
+  it('R58 el fuego puede saltar a lo que está muy cerca, y nunca a las rocas', () => {
+    let spread = 0
+    for (let seed = 1; seed <= 6; seed++) {
+      const terrain = new Terrain({ seed: 5, relief: 0, trees: 120, rocks: 20, houses: 0 }), s = battle(['punos', 1], ['punos', 1], { terrain, seed })
+      const first = terrain.props.find(p => p.kind === 'tree' && terrain.props.some(q => q !== p && q.kind === 'tree' && Math.hypot(q.x - p.x, q.z - p.z) < 3))!
+      guts(s).ignite(first, 0)
+      for (let t = 0; t < 60; t += DT) { s.hp.fill(1e6); s.step() }
+      if (terrain.props.some(p => p !== first && p.charred)) spread++
+      expect(terrain.props.filter(p => p.kind === 'rock').every(p => !p.charred && !p.burning && !p.down)).toBe(true)
+    }
+    expect(spread).toBeGreaterThan(0)
+  })
+
+  it('R59 el fuego quema a quien está dentro, y los demás lo rodean', () => {
+    const s = battle(['punos', 1], ['punos', 1])
+    s.x[0] = -12; s.z[0] = 0; s.x[1] = 20; s.z[1] = 0
+    guts(s).explode(0, 0, 0, W('catapulta-fuego'), 1)
+    let near = Infinity
+    for (let t = 0; t < 8; t += DT) { s.timer[1] = 1; s.step(); near = Math.min(near, Math.hypot(s.x[0], s.z[0])) }
+    expect(s.hp[0]).toBe(100)
+    expect(near).toBeGreaterThan(1.5)
+    expect(s.x[0]).toBeGreaterThan(3) // lo ha rodeado y sigue su camino
+    const q = battle(['punos', 1], ['punos', 1])
+    q.x[0] = 0; q.z[0] = 0; q.x[1] = 40
+    guts(q).explode(0.3, 5, 0, W('catapulta-fuego'), 1) // en el aire: no arde nada
+    expect(q.blazes.length).toBe(0)
+    q.hp[0] = 100
+    q.blazes.push({ x: 0.2, y: 0, z: 0, r: 2.4, prop: null, left: 9, life: 9, hp: 0, team: 1 })
+    for (let t = 0; t < 2; t += DT) q.step()
+    expect(q.hp[0]).toBeLessThan(97)
+    expect(Math.hypot(q.x[0], q.z[0])).toBeGreaterThan(2.3)
+  })
+
+  it('R57 un árbol pegado a la catapulta no le estorba ni se prende', () => {
+    const terrain = new Terrain({ seed: 3, relief: 0, trees: 1, rocks: 0, houses: 0 }), p = terrain.props[0], side = p.x > 0 ? -1 : 1
+    const s = battle(['catapulta-fuego', 1], ['punos', 1], { terrain })
+    s.x[0] = p.x - side * 2; s.z[0] = s.z[1] = p.z; s.x[1] = p.x + side * 40
+    s.cool[0] = 0; s.ammo[0] = 1
+    for (let t = 0; t < 8; t += DT) { s.timer[1] = 1; s.step() }
+    expect(s.relics).toHaveLength(1) // ha gastado el tiro
+    expect(p.burning || p.charred).toBe(false)
+  })
+
+  it('R60 la pieza sin artillero se queda en su sitio', () => {
+    const s = battle(['canon-bala', 1], ['punos', 1])
+    s.step()
+    const x = s.x[0], z = s.z[0]
+    s.state[0] = St.Flee
+    for (let t = 0; t < 5; t += DT) s.step()
+    expect(s.relics).toHaveLength(1)
+    expect(Math.hypot(s.relics[0].x - x, s.relics[0].z - z)).toBeLessThan(0.3)
+    expect(WEAPONS[s.weapon[0]].id).toBe('cuchillo')
+  })
+
+  it('R39 R58 rendimiento: un bosque ardiendo con 1000 contra 1000', () => {
+    const terrain = new Terrain({ seed: 5, relief: 0.25, trees: 110, rocks: 6, houses: 10 })
+    const s = battle(['espada', 1000], ['espada', 1000], { terrain })
+    for (const p of terrain.props) guts(s).ignite(p, 0)
+    const ms: number[] = []
+    for (let t = 0; t < 12; t += DT) { const a = performance.now(); s.step(); ms.push(performance.now() - a) }
+    ms.sort((a, b) => a - b)
+    console.log('incendio p95', ms[Math.floor(ms.length * 0.95)].toFixed(2), 'ms/paso')
+    expect(ms[Math.floor(ms.length * 0.95)]).toBeLessThan(33)
+  }, 20000)
+})

@@ -81,7 +81,7 @@ describe('interfaz', () => {
   it('R14 cada tropa lleva el arma elegida, de los puños al cañón', () => {
     const pick = () => all<HTMLSelectElement>('.team[data-t="0"] .squad select[aria-label=Arma]')[0] ?? all<HTMLSelectElement>('.team[data-t="0"] .squad select')[0]
     const names = [...pick().options].map(o => o.value)
-    for (const id of ['punos', 'espada', 'lanza', 'arco', 'rifle', 'metralleta', 'bazooka', 'canon']) expect(names).toContain(id)
+    for (const id of ['punos', 'espada', 'lanza', 'arco', 'rifle', 'metralleta', 'bazooka', 'catapulta', 'catapulta-fuego', 'canon-bala', 'canon-granada', 'canon']) expect(names).toContain(id)
     set(pick(), 'rifle')
     expect(mb.squads[0].weapon).toBe('rifle')
     const before = mb.squads.length
@@ -126,7 +126,7 @@ describe('interfaz', () => {
 
   it('R25 R28 R41 daño amigo y cadencia de cada arma se eligen en el panel', () => {
     expect(mb.sim.cfg.pauses!.arco).toBe(7)
-    for (const id of ['lanza', 'arco', 'rifle', 'metralleta', 'granada', 'bazooka', 'canon']) {
+    for (const id of ['lanza', 'arco', 'rifle', 'metralleta', 'granada', 'bazooka', 'catapulta', 'catapulta-fuego', 'canon-bala', 'canon-granada', 'canon']) {
       const r = document.querySelector<HTMLInputElement>(`#pauses input[data-w=${id}]`)!
       set(r, r.max, 'input')
       expect(mb.sim.cfg.pauses![id]).toBe(+r.max)

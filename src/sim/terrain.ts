@@ -23,6 +23,9 @@ export interface Prop {
   dir: number
   /** Altura del tejado a dos aguas; 0 si es plano. La cumbrera sigue el lado largo. */
   gable: number
+  /** Está ardiendo; y si ya se ha tiznado. */
+  burning: boolean
+  charred: boolean
 }
 
 /** Ancho de los caminos y de los ramales que llevan a casas aisladas. */
@@ -33,7 +36,7 @@ const ROAD_REACH = 7
 /** Altura que conserva un edificio dañado. */
 const BROKEN = 0.6
 const newProp = (p: Pick<Prop, 'kind' | 'x' | 'y' | 'z' | 'h' | 'r' | 'hw' | 'hd' | 'rot'>, gable = 0): Prop => ({
-  ...p, hp: fullHp(p), broken: false, down: false, dir: 0, gable,
+  ...p, hp: fullHp(p), broken: false, down: false, dir: 0, gable, burning: false, charred: false,
 })
 const fullHp = (p: Pick<Prop, 'kind' | 'h' | 'hw' | 'hd'>) =>
   p.kind === 'rock' ? Infinity : p.kind === 'tree' ? 30 : 120 + p.hw * p.hd * 4 * p.h * 0.9
@@ -105,6 +108,7 @@ export class Terrain {
     let touched = false
     for (const p of this.props) {
       if (p.broken) p.h /= BROKEN
+      p.burning = p.charred = false
       if (p.broken || p.down) touched = true
       p.broken = p.down = false
       p.hp = fullHp(p)
@@ -316,7 +320,7 @@ export class Terrain {
 
   /** Refugios en pie donde cabe esconderse una persona, a menos de `reach` metros. */
   shelters(x: number, z: number, reach: number): Prop[] {
-    return this.masses.filter(p => !p.down && p.h >= 1.1 && p.hw >= 0.9 && Math.abs(p.x - x) < reach + p.hw && Math.abs(p.z - z) < reach + p.hd)
+    return this.masses.filter(p => !p.down && !p.burning && p.h >= 1.1 && p.hw >= 0.9 && Math.abs(p.x - x) < reach + p.hw && Math.abs(p.z - z) < reach + p.hd)
   }
 
   /** Distancia que recorre una recta antes de dar con el suelo o un obstáculo (como mucho `max`). Con `sight`, los árboles no cuentan. */

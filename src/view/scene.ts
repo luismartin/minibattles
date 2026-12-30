@@ -5,6 +5,7 @@ import { DT, St, type Sim, type Wreck } from '../sim/sim'
 import { FLAT, Terrain, type Point } from '../sim/terrain'
 import { KNIFE, WEAPONS } from '../sim/weapons'
 import { drawBeasts, MAX_PARTS } from './beasts'
+import { drawEngine, MAX_ENGINE_PARTS } from './engines'
 import { Land } from './land'
 
 const MAX_UNITS = 4000
@@ -12,6 +13,7 @@ const MAX_STUCK = 1500
 const MAX_BITS = 2400
 const MAX_TRACERS = 600
 const MAX_BLASTS = 48
+const MAX_FLAMES = 1600
 const EDGE_POINTS = 40
 const BODY = { w: 0.62, h: 1.8, d: 0.42 }
 
@@ -30,6 +32,9 @@ export class View {
   private readonly scene = new THREE.Scene()
   private readonly beasts; private readonly bodies; private readonly arms; private readonly shields; private readonly shots
   private readonly stuck; private readonly bits; private readonly tracers; private readonly blasts
+  private readonly engines; private readonly flames
+  /** Tiempo de dibujo: agita las llamas. */
+  private clock = 0
   private readonly outline: THREE.LineLoop
   private readonly trace = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x000000, depthTest: false }))
   private readonly land = new Land()
@@ -91,6 +96,10 @@ export class View {
     this.beasts = make(box, new THREE.MeshLambertMaterial(), MAX_PARTS, true)
     this.beasts.receiveShadow = true
     this.beasts.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTS * 3), 3)
+    this.engines = make(box, new THREE.MeshLambertMaterial(), MAX_ENGINE_PARTS, true)
+    this.engines.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_ENGINE_PARTS * 3), 3)
+    this.flames = make(box, new THREE.MeshBasicMaterial(), MAX_FLAMES, false)
+    this.flames.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_FLAMES * 3), 3)
     this.shots = make(box, dark(), 8000, true)
     this.stuck = make(box, dark(), MAX_STUCK, false)
     this.bits = make(box, new THREE.MeshLambertMaterial(), MAX_BITS, true)
@@ -274,8 +283,10 @@ export class View {
     for (const t of sim.tracers) if (this.tracerList.length < MAX_TRACERS) this.tracerList.push({ ...t, life: 0.07 })
     sim.tracers.length = 0
     for (const s of sim.stuck) {
-      const l = WEAPONS[s.weapon].id === 'lanza' ? 1.9 : 0.9
-      put(this.stuck.instanceMatrix.array as Float32Array, this.stuckN++ % MAX_STUCK, s.x, s.y + l * 0.33, s.z,
+      const w = WEAPONS[s.weapon], ball = w.kind === 'ball'
+      const t = ball ? w.shot[0] : 0.07, l = ball ? w.shot[1] : w.id === 'lanza' ? 1.9 : 0.9
+      if (ball) put(this.stuck.instanceMatrix.array as Float32Array, this.stuckN++ % MAX_STUCK, s.x, s.y, s.z, s.x, 0.6, t, t, l)
+      else put(this.stuck.instanceMatrix.array as Float32Array, this.stuckN++ % MAX_STUCK, s.x, s.y + l * 0.33, s.z,
         Math.atan2(s.vx, s.vz), -Math.atan2(s.vy, Math.hypot(s.vx, s.vz)), 0.07, 0.07, l)
       this.stuck.instanceMatrix.needsUpdate = true
     }
@@ -284,6 +295,7 @@ export class View {
     for (const b of sim.blasts) {
       if (this.blastList.length >= MAX_BLASTS) this.blastList.shift()
       this.blastList.push({ ...b, life: 0 })
+      if (b.r < 2) continue
       for (let i = 0; i < 26; i++) {
         const p = this.bit[this.bitAt++ % MAX_BITS], a = Math.random() * 6.283, v = b.r * (0.5 + Math.random() * 1.6)
         p.x = b.x; p.y = b.y + 0.2; p.z = b.z
@@ -293,7 +305,7 @@ export class View {
       }
     }
     sim.blasts.length = 0
-    for (const w of sim.wrecks) { this.land.wreck(w.prop, w.h); this.crumble(w) }
+    for (const w of sim.wrecks) { this.land.wreck(w.prop, w.h); if (w.what !== 'charred') this.crumble(w) }
     sim.wrecks.length = 0
   }
 
@@ -328,12 +340,12 @@ export class View {
     const back = (1 - alpha) * DT
     for (let k = 0; k < sim.shots; k++) {
       const w = WEAPONS[sim.sweapon[k]], vx = sim.svx[k], vy = sim.svy[k], vz = sim.svz[k]
-      const t = w.id === 'canon' ? 0.6 : w.id === 'granada' ? 0.28 : w.id === 'bazooka' ? 0.24 : 0.08
-      const l = w.id === 'canon' ? 0.6 : w.id === 'granada' ? 0.28 : w.id === 'bazooka' ? 1 : w.id === 'lanza' ? 1.9 : 1
+      const [t, l] = w.shot
       put(m, k, sim.sx[k] - vx * back, sim.sy[k] - vy * back, sim.sz[k] - vz * back,
         Math.atan2(vx, vz), -Math.atan2(vy, Math.hypot(vx, vz)), t, t, l)
     }
     this.commit(this.shots, sim.shots)
+    this.burn(sim, back, dt)
 
     m = this.tracers.instanceMatrix.array as Float32Array
     this.tracerList = this.tracerList.filter(t => (t.life -= dt) > 0)
@@ -375,6 +387,48 @@ export class View {
     this.renderer.render(this.scene, this.camera)
   }
 
+  /** Llamas y humo de lo que arde, en el suelo, en los objetos y por el aire. */
+  private burn(sim: Sim, back: number, dt: number) {
+    this.clock += dt
+    const m = this.flames.instanceMatrix.array as Float32Array, col = this.flames.instanceColor!.array as Float32Array, time = this.clock
+    let n = 0
+    const flame = (x: number, y: number, z: number, size: number, seed: number) => {
+      if (n >= MAX_FLAMES) return
+      // Cada lengua sube, se estrecha y vuelve a empezar.
+      const t = (time * (0.9 + (seed % 7) * 0.1) + seed * 0.37) % 1, s = size * (1 - t) * (0.7 + (seed % 5) * 0.12)
+      this.tmp.setHSL(0.1 - t * 0.085, 1, 0.54 - t * 0.08)
+      col[n * 3] = this.tmp.r; col[n * 3 + 1] = this.tmp.g; col[n * 3 + 2] = this.tmp.b
+      put(m, n++, x + Math.sin(time * 3 + seed) * 0.12, y + t * size * 2.4 + s * 0.5, z, seed + t * 2, 0.4, s, s * 1.5, s)
+    }
+    for (const b of sim.blazes) {
+      const p = b.prop, fade = Math.min(1, b.left / 2, (b.life - b.left) * 1.5 + 0.2)
+      const wide = p?.kind === 'house' ? p.hw : p ? p.h * 0.16 : b.r * 0.8, deep = p?.kind === 'house' ? p.hd : wide
+      const count = p?.kind === 'house' ? 34 : p ? 9 : 11, tall = !p || p.down ? 0 : p.h
+      for (let k = 0; k < count; k++) {
+        const u = Math.sin(k * 12.9898 + b.x) * 0.98, v = Math.sin(k * 78.233 + b.z) * 0.98
+        if (p?.kind === 'house' && !p.down && k % 2) { // por las paredes; el resto, en el tejado
+          const s = k % 4 === 1 ? 1 : -1, up = (k / count) * tall * 0.75
+          if (k % 8 < 4) flame(b.x + u * wide, b.y + up, b.z + s * (deep + 0.1), 0.8 * fade, k)
+          else flame(b.x + s * (wide + 0.1), b.y + up, b.z + v * deep, 0.8 * fade, k)
+        } else if (p?.kind === 'tree') flame(b.x + (p.down ? Math.sin(p.dir) * p.h * (k / count) : u * wide), b.y + tall * (0.2 + (k / count) * 0.65), b.z + (p.down ? Math.cos(p.dir) * p.h * (k / count) : v * wide), 0.85 * fade, k)
+        else flame(b.x + u * wide, b.y + (p && !p.down ? tall * 0.85 : 0.05), b.z + v * deep, (p ? 1.1 : 0.65) * fade, k)
+      }
+      if (Math.random() < dt * (p?.kind === 'house' ? 16 : p ? 5 : 2) * fade) this.smoke(b.x + (Math.random() - 0.5) * wide, b.y + tall + 0.6, b.z + (Math.random() - 0.5) * deep, p ? 1 : 0.6)
+    }
+    for (let k = 0; k < sim.shots; k++) if (WEAPONS[sim.sweapon[k]].fire)
+      for (let j = 0; j < 4; j++) flame(sim.sx[k] - sim.svx[k] * (back + j * 0.02), sim.sy[k] - sim.svy[k] * (back + j * 0.02) - 0.3, sim.sz[k] - sim.svz[k] * (back + j * 0.02), 0.9 - j * 0.15, k * 4 + j)
+    this.commit(this.flames, n)
+    this.flames.instanceColor!.needsUpdate = true
+  }
+
+  private smoke(x: number, y: number, z: number, size: number) {
+    const p = this.bit[this.bitAt++ % MAX_BITS]
+    p.x = x; p.y = y; p.z = z
+    p.vx = 0.6 + Math.random() * 0.6; p.vz = Math.random() - 0.5; p.vy = 3 + Math.random() * 2
+    p.r = Math.random() * 6; p.s = size * (0.6 + Math.random() * 0.8); p.life = 1.6 + Math.random() * 1.6
+    p.tone = 0.16 + Math.random() * 0.14; p.float = true
+  }
+
   private commit(mesh: THREE.InstancedMesh, n: number) { mesh.count = n; mesh.instanceMatrix.needsUpdate = true }
 
   private drawUnits(sim: Sim, a: number) {
@@ -382,7 +436,7 @@ export class View {
     const col = this.bodies.instanceColor!.array as Float32Array
     const e = this.shields.instanceMatrix.array as Float32Array, tint = this.shields.instanceColor!.array as Float32Array
     const n = Math.min(sim.n, MAX_UNITS), time = sim.time
-    let guards = 0
+    let guards = 0, parts = 0
     for (let i = 0; i < n; i++) {
       const s = sim.state[i], w = WEAPONS[sim.weapon[i]]
       const x = sim.px[i] + (sim.x[i] - sim.px[i]) * a, z = sim.pz[i] + (sim.z[i] - sim.pz[i]) * a
@@ -432,9 +486,9 @@ export class View {
         put(g, i, x + 0.3 * cyw + 0.32 * sy + Math.sin(turn) * reach, cy + 0.12 - Math.sin(up) * wl * 0.4, z - 0.3 * sy + 0.32 * cyw + Math.cos(turn) * reach, turn, up, ww, wh, wl)
         continue
       }
-      if (w.id === 'canon') { // pieza apoyada en el suelo, delante del artillero
-        const f = 1.7 - sim.lunge[i] * 0.5
-        put(g, i, x + sy * f, this.terrain.height(x + sy * f, z + cyw * f) + 0.75, z + cyw * f, yaw, -0.18, ww, wh, wl)
+      if (w.engine) { // pieza apoyada en el suelo, delante del artillero
+        parts = drawEngine(this.engines.instanceMatrix.array as Float32Array, this.engines.instanceColor!.array as Float32Array, parts, w, x, z, yaw, sim.lunge[i], sim.cool[i], this.terrain, put)
+        put(g, i, 0, -99, 0, 0, 0, 0, 0, 0)
         continue
       }
       if (s >= St.Dying && !flying) { // arma caída junto al cuerpo
@@ -448,7 +502,9 @@ export class View {
       const raise = w.kind !== 'melee' || long ? 0 : -0.9 + sim.lunge[i] * 1.3
       put(g, i, x + lx * cyw + pz * sy, Math.max(y + 0.06, cy + py), z - lx * sy + pz * cyw, yaw, tilt + raise, ww, wh, wl)
     }
-    this.commit(this.bodies, n); this.commit(this.arms, n); this.commit(this.shields, guards)
+    for (const r of sim.relics) parts = drawEngine(this.engines.instanceMatrix.array as Float32Array, this.engines.instanceColor!.array as Float32Array, parts, WEAPONS[r.weapon], r.x, r.z, r.yaw, 0, 9, this.terrain, put)
+    this.commit(this.bodies, n); this.commit(this.arms, n); this.commit(this.shields, guards); this.commit(this.engines, parts)
+    this.engines.instanceColor!.needsUpdate = true
     this.shields.instanceColor!.needsUpdate = true
     this.bodies.instanceColor!.needsUpdate = true
   }

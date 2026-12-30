@@ -1,10 +1,17 @@
 import { BOARD, HALF_X, HALF_Z } from './board'
 import { mountInfo, type MountId } from './mounts'
+import { WEAPONS } from './weapons'
 
 export interface Rect { x0: number; z0: number; x1: number; z1: number }
 export interface Squad { id: number; team: 0 | 1; weapon: string; count: number; rect: Rect; mount?: MountId; shield?: boolean }
 
 const MARGIN = 0.6
+
+/** Una pieza de artillería necesita sitio a su alrededor. */
+const ENGINE_GAP = 3.2
+export const isEngine = (weapon: string) => WEAPONS.some(w => w.id === weapon && w.engine)
+/** Separación entre los soldados de una tropa. */
+export const gapOf = (q: Pick<Squad, 'weapon' | 'mount'>) => (isEngine(q.weapon) ? ENGINE_GAP : mountInfo(q.mount).gap)
 
 const fit = (a: number, b: number, need: number, half: number): [number, number] => {
   const lim = half - MARGIN
@@ -58,7 +65,7 @@ export function randomLayout(squads: Squad[], rnd: () => number = Math.random): 
   for (const q of [...squads].sort((a, b) => b.count - a.count)) {
     let best: Rect | undefined, bestScore = -Infinity
     for (let k = 0; k < 150; k++) {
-      const area = q.count * Math.max(1, mountInfo(q.mount).gap ** 2 * 1.1) * (1 + rnd() * 1.5 * (1 - k / 150))
+      const area = q.count * Math.max(1, gapOf(q) ** 2 * 1.1) * (1 + rnd() * 1.5 * (1 - k / 150))
       const aspect = Math.exp((rnd() - 0.5) * 2.8)
       const w = Math.min(BOARD.width - 4, Math.max(1, Math.sqrt(area * aspect)))
       const d = Math.min(BOARD.depth - 4, Math.max(1, area / w))

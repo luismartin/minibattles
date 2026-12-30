@@ -1,4 +1,4 @@
-import { randomLayout, type Rect, type Squad } from './sim/formation'
+import { isEngine, randomLayout, type Rect, type Squad } from './sim/formation'
 import { setBoard } from './sim/board'
 import { DT, Sim } from './sim/sim'
 import { Terrain, type Point, type TerrainConfig } from './sim/terrain'
@@ -17,10 +17,11 @@ const PRESETS: { name: string; rows: Row[] }[] = [
   { name: 'Muro de escudos', rows: [[0, 'espada', 250, -34, -30, -20, 30, 'foot', true], [0, 'arco', 80, -48, -28, -42, 28], [1, 'espada', 350, 20, -32, 36, 32], [1, 'arco', 120, 42, -30, 50, 30]] },
   { name: 'Mil contra mil', rows: [[0, 'espada', 1000, -56, -42, -14, 42], [1, 'garrote', 1000, 14, -42, 56, 42]] },
   { name: 'Metralletas contra una turba', rows: [[0, 'metralleta', 50, -52, -30, -46, 30], [1, 'punos', 1000, 14, -42, 56, 42]] },
-  { name: 'Asedio de artillería', rows: [[0, 'canon', 10, -54, -34, -50, 34], [0, 'pica', 150, -40, -32, -34, 32], [1, 'espada', 500, 14, -38, 40, 38], [1, 'lanza', 120, 44, -32, 52, 32]] },
-  { name: 'Guerra moderna', rows: [[0, 'rifle', 150, -46, -38, -36, 38], [0, 'bazooka', 25, -54, -30, -51, 30], [1, 'metralleta', 120, 34, -38, 46, 38], [1, 'granada', 60, 24, -34, 30, 34]] },
+  { name: 'Asedio de artillería', rows: [[0, 'canon-bala', 14, -54, -34, -50, 34], [0, 'pica', 150, -40, -32, -34, 32], [1, 'espada', 500, 14, -38, 40, 38], [1, 'lanza', 120, 44, -32, 52, 32]] },
+  { name: 'Guerra moderna', rows: [[0, 'canon', 4, -58, -24, -56, 24], [0, 'rifle', 150, -46, -38, -36, 38], [0, 'bazooka', 25, -54, -30, -51, 30], [1, 'metralleta', 120, 34, -38, 46, 38], [1, 'granada', 60, 24, -34, 30, 34]] },
   { name: 'Carga de caballería', rows: [[0, 'espada', 200, -52, -34, -30, 34, 'horse'], [1, 'pica', 120, 14, -14, 22, 14], [1, 'espada', 260, 26, -32, 40, 32], [1, 'arco', 80, 46, -28, 52, 28]] },
   { name: 'Elefantes de guerra', rows: [[0, 'arco', 16, -40, -34, -32, 34, 'elephant'], [0, 'espada', 200, -56, -32, -46, 32], [1, 'lanza', 150, 14, -32, 22, 32], [1, 'pica', 200, 26, -32, 36, 32], [1, 'espada', 60, 42, -34, 54, 34, 'horse']] },
+  { name: 'Asedio con catapultas', rows: [[0, 'catapulta', 7, -54, -36, -50, -2], [0, 'catapulta-fuego', 7, -54, 2, -50, 36], [0, 'espada', 200, -42, -30, -34, 30, 'foot', true], [1, 'espada', 350, 14, -34, 32, 34], [1, 'arco', 80, 40, -30, 48, 30]] },
 ]
 
 type Land = Omit<TerrainConfig, 'seed' | 'paths'>
@@ -137,11 +138,11 @@ function drawPanel() {
 function squadRow(q: Squad) {
   const weapon = el('select', { ariaLabel: 'Arma' }, ...WEAPONS.slice(0, KNIFE).map(w => el('option', { value: w.id, textContent: w.name })))
   weapon.value = q.weapon
-  weapon.onchange = () => { q.weapon = weapon.value; if (q.weapon === 'canon') q.mount = 'foot'; drawPanel(); deploy() }
+  weapon.onchange = () => { q.weapon = weapon.value; if (isEngine(q.weapon)) q.mount = 'foot'; drawPanel(); deploy() }
   const mount = el('select', { ariaLabel: 'Montura' }, el('option', { value: 'foot', textContent: 'A pie' }),
     ...Object.values(MOUNTS).map(m => el('option', { value: m.id, textContent: m.name })))
   mount.value = q.mount ?? 'foot'
-  mount.disabled = q.weapon === 'canon'
+  mount.disabled = isEngine(q.weapon)
   mount.onchange = () => { q.mount = mount.value as MountId; q.count = Math.min(q.count, room(q)); drawPanel(); deploy() }
   const free = WEAPONS.find(w => w.id === q.weapon)!.oneHand
   const shield = el('input', { type: 'checkbox', checked: free && !!q.shield, disabled: !free, ariaLabel: 'Escudo' })

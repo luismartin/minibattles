@@ -80,6 +80,8 @@ export class Land {
   /** Derribos en curso: segundos desde que empezó cada uno. */
   private readonly falling = new Map<Prop, { age: number; h: number }>()
   private readonly pools = new Map<Pool, THREE.InstancedMesh>()
+  /** Tono con que se pinta el objeto en curso: blanco, o tiznado. */
+  private readonly tone = new THREE.Color()
   private readonly m = new THREE.Matrix4()
   private readonly q = new THREE.Quaternion()
   private readonly e = new THREE.Euler()
@@ -127,6 +129,7 @@ export class Land {
     const pool = (name: Pool, g: THREE.BufferGeometry, size: number, shadow = true) => {
       const mesh = new THREE.InstancedMesh(g, this.mat[name], Math.max(1, size))
       mesh.castShadow = shadow; mesh.receiveShadow = true; mesh.frustumCulled = false
+      mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, size) * 3).fill(1), 3)
       this.pools.set(name, mesh)
       this.group.add(mesh)
     }
@@ -158,22 +161,24 @@ export class Land {
     const mesh = this.pools.get(name)!
     if (mesh.count >= mesh.instanceMatrix.count) return
     this.q.setFromEuler(this.e.set(rx, ry, rz))
+    mesh.setColorAt(mesh.count, this.tone)
     mesh.setMatrixAt(mesh.count++, this.m.compose(this.v.set(x, y, z), this.q, this.s.set(sx, sy, sz)))
   }
 
   private write() {
     for (const m of this.pools.values()) m.count = 0
     for (const p of this.terrain!.props) {
+      this.tone.setScalar(p.charred ? 0.12 : 1)
       if (p.kind === 'tree') this.tree(p)
       else if (p.kind === 'rock') this.put('rock', p.x, p.y + p.h * 0.25, p.z, p.r * 1.08, p.h * 0.8, p.r * 1.08, p.rot, 0.2)
       else if (p.down) this.ruin(p)
       else this.house(p)
     }
-    for (const m of this.pools.values()) m.instanceMatrix.needsUpdate = true
+    for (const m of this.pools.values()) m.instanceMatrix.needsUpdate = m.instanceColor!.needsUpdate = true
   }
 
   private tree(p: Prop) {
-    const r = p.h * 0.26
+    const r = p.h * (p.charred ? 0.13 : 0.26) // quemado, se queda en las ramas
     let a = 0
     if (p.down) {
       const f = this.falling.get(p), t = f ? Math.min(1, f.age / FALL_TIME.tree) : 1
@@ -185,6 +190,7 @@ export class Land {
       this.v.set(0, up, 0).applyQuaternion(this.lean)
       this.v.x += p.x; this.v.y += p.y + (a > 1 ? 0.2 : 0); this.v.z += p.z
       this.q.setFromEuler(this.e.set(0, rot, 0)).premultiply(this.lean)
+      mesh.setColorAt(mesh.count, this.tone)
       mesh.setMatrixAt(mesh.count++, this.m.compose(this.v, this.q, this.s.set(sx, sy, sx)))
     }
     part('trunk', p.h * 0.17, 0.42, p.h * 0.4, p.rot)

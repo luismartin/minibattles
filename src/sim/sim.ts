@@ -3,8 +3,8 @@
  * configuración, avanza a paso fijo y expone arrays que cualquier motor puede dibujar.
  */
 import { CELL, COLS, HALF_X, HALF_Z, ROWS } from './board'
-import { formation, type Squad } from './formation'
-import { mountInfo, MOUNTS, type Beast } from './mounts'
+import { formation, gapOf, type Squad } from './formation'
+import { MOUNTS, type Beast } from './mounts'
 import { cross, FLAT, inside, LOOKAHEAD, rayHit, settle, Terrain, tIn, type Prop, topAt } from './terrain'
 import { KNIFE, WEAPONS, weaponIndex, type Weapon } from './weapons'
 
@@ -25,8 +25,10 @@ export interface BattleConfig {
 }
 export interface Tracer { x: number; y: number; z: number; tx: number; ty: number; tz: number }
 export interface Blast { x: number; y: number; z: number; r: number }
-/** Un edificio pierde altura o se derrumba, o cae un árbol. `h`: altura que tenía. */
-export interface Wreck { prop: Prop; what: 'broken' | 'down'; h: number }
+/** Un edificio pierde altura o se derrumba, cae un árbol, o algo se tizna. `h`: altura que tenía. */
+export interface Wreck { prop: Prop; what: 'broken' | 'down' | 'charred'; h: number }
+/** Fuego en el suelo o en un objeto. `r`: radio si es en el suelo. */
+export interface Blaze { x: number; y: number; z: number; r: number; prop: Prop | null; left: number; life: number; hp: number; team: 0 | 1 }
 export interface TeamCount { start: number; fight: number; flee: number; wounded: number; dying: number; dead: number }
 
 const EDGE = 0.4
@@ -48,6 +50,15 @@ const SHIELD = 0.4
 const WAIT = 3.4
 /** Lo que cada uno se aparta de los demás en la refriega, en metros. */
 const ELBOW = 0.36
+
+/** Cuánto arden un árbol y un edificio, en segundos, y lo que siguen humeando ya caídos. */
+const BURN = { tree: 14, house: 32, rock: 0 }
+const EMBERS = 7
+/** Hasta dónde salta el fuego de un objeto a otro, y con qué probabilidad por segundo. */
+const LEAP = 3.5
+const SPREAD = 0.04
+/** Daño por segundo entre las llamas. */
+const SCORCH = 30
 
 /** Rapidez necesaria para alcanzar (d, dy) saliendo con ángulo `a`; NaN si es imposible. */
 export function launchSpeed(d: number, dy: number, a: number): number {
@@ -114,11 +125,20 @@ export class Sim {
   /** Obstáculo que cada soldado está rodeando, y por qué lado. */
   private readonly around: (Prop | null)[]; private readonly side: Int8Array
 
+  /** Artilleros con su pieza, y piezas que se han quedado sin nadie. */
+  private gunners: { i: number; weapon: number }[] = []
+  readonly relics: { weapon: number; x: number; z: number; yaw: number }[] = []
+  /** Fuegos encendidos; hasta cuándo se aparta de ellos cada soldado, hacia dónde y con cuánta urgencia (0..1). */
+  readonly blazes: Blaze[] = []
+  private readonly hot: Float32Array; private readonly hotX: Float32Array; private readonly hotZ: Float32Array; private readonly heat: Float32Array
+
   // Proyectiles (arrays compactos: al eliminar uno, el último ocupa su sitio).
   shots = 0
   readonly sx = new Float32Array(MAX_SHOTS); readonly sy = new Float32Array(MAX_SHOTS); readonly sz = new Float32Array(MAX_SHOTS)
   readonly svx = new Float32Array(MAX_SHOTS); readonly svy = new Float32Array(MAX_SHOTS); readonly svz = new Float32Array(MAX_SHOTS)
   readonly sage = new Float32Array(MAX_SHOTS); readonly steam = new Uint8Array(MAX_SHOTS); readonly sweapon = new Uint8Array(MAX_SHOTS)
+  /** Último al que ha dado un proyectil macizo, para no contarlo dos veces. */
+  private readonly slast = new Int32Array(MAX_SHOTS)
 
   /** Sucesos que consume y vacía quien dibuja. */
   tracers: Tracer[] = []
@@ -161,6 +181,7 @@ export class Sim {
     this.spotter = new Int32Array(n).fill(-1); this.shifts = new Uint8Array(n); this.wary = f()
     this.mate = new Int32Array(n).fill(-1); this.second = new Int32Array(n).fill(-1); this.crowd = new Uint8Array(n)
     this.guard = f().fill(1); this.beat = f(); this.idle = f(); this.bout = new Uint8Array(n); this.open = new Uint8Array(n); this.queue = new Uint8Array(n); this.shield = new Uint8Array(n)
+    this.hot = f(); this.hotX = f(); this.hotZ = f(); this.heat = f()
     this.mount = new Array(n).fill(null); this.seat = f(); this.bulk = f()
     this.around = new Array(n).fill(null); this.side = new Int8Array(n)
 
@@ -168,9 +189,9 @@ export class Sim {
     const cx = [0, 0], cz = [0, 0], cn = [0, 0]
     const taken = new Set<string>()
     for (const [k, q] of cfg.squads.entries()) {
-      const w = weaponIndex(q.weapon), info = mountInfo(q.mount), spots = formation(q.rect, q.count, info.gap)
-      // Un cañón no se puede llevar a cuestas.
-      const m = !q.mount || q.mount === 'foot' || q.weapon === 'canon' ? null : MOUNTS[q.mount]
+      const w = weaponIndex(q.weapon), spots = formation(q.rect, q.count, gapOf(q))
+      // Una pieza de artillería no se puede llevar a cuestas.
+      const m = !q.mount || q.mount === 'foot' || WEAPONS[w].engine ? null : MOUNTS[q.mount]
       settle(spots, this.terrain, taken, m ? m.radius + (m.id === 'elephant' ? 0.4 : 0.1) : 0.5)
       for (const p of spots) {
         this.x[i] = this.px[i] = p.x; this.z[i] = this.pz[i] = p.z
@@ -186,6 +207,7 @@ export class Sim {
         }
         this.y[i] = this.py[i] = ground + this.seat[i]
         this.squad[i] = k; this.team[i] = q.team; this.weapon[i] = w; this.shield[i] = q.shield && WEAPONS[w].oneHand ? 1 : 0; this.ammo[i] = WEAPONS[w].ammo
+        if (WEAPONS[w].engine) this.gunners.push({ i, weapon: w })
         this.brave[i] = 0.4 + this.rnd() * 1.2
         this.cool[i] = this.rnd() * this.pause(WEAPONS[w])
         cx[q.team] += p.x; cz[q.team] += p.z; cn[q.team]++
@@ -247,10 +269,12 @@ export class Sim {
     if (this.tick % 10 === 1) this.pacing()
     if (this.winner < 0) this.morale()
     for (let i = 0; i < this.n; i++) if (this.state[i] !== St.Dead || this.air[i]) this.unit(i)
+    if (this.gunners.length) this.abandon()
     this.separate()
     for (const b of this.beasts) this.beast(b)
     for (let i = 0; i < this.n; i++) this.pose(i)
     this.moveShots()
+    if (this.blazes.length) this.burn()
     this.counts = this.count()
     const up = this.counts.map(c => c.fight + c.flee)
     const alive = this.counts.map((c, t) => up[t] + c.wounded)
@@ -490,7 +514,7 @@ export class Sim {
       if (d > 9) this.findCover(i, t, 28, true)
     } else if (w.kind !== 'melee') {
       // A cubierto entre disparo y disparo.
-      if (w.id !== 'canon' && this.seen[i] && d > 9 && d < w.range && foe.kind !== 'melee') this.findCover(i, t, 12, false)
+      if (!w.engine && this.seen[i] && d > 9 && d < w.range && foe.kind !== 'melee') this.findCover(i, t, 12, false)
     } else if (d > 10 && d < 50) {
       // Emboscada: los prudentes esperan a que se acerquen, sobre todo ante quien dispara o los supera.
       const own = this.counts[this.team[i]].fight, other = this.counts[1 - this.team[i]].fight
@@ -588,6 +612,16 @@ export class Sim {
   private girth(i: number) { return this.bulk[i] ? Math.min(1.2, 0.3 + this.bulk[i]) : 0.4 }
 
   private walk(i: number, dx: number, dz: number, speed: number, dist = 8) {
+    if (this.hot[i] > this.time) { // se aparta del fuego, bordeándolo
+      const s = i % 2 ? 0.7 : -0.7, hx = this.hotX[i], hz = this.hotZ[i], away = dx * hx + dz * hz
+      // Si iba hacia las llamas, solo cuenta lo que las rodea.
+      if (away < 0) { dx -= hx * away; dz -= hz * away }
+      const k = this.heat[i]
+      dx += hx * k + hz * s; dz += hz * k - hx * s
+      const l = Math.hypot(dx, dz) || 1
+      dx /= l; dz /= l
+      speed = Math.max(speed, WEAPONS[this.weapon[i]].engine ? 0.8 : 3)
+    }
     if (speed > 0) {
       const land = this.terrain, formed = this.state[i] === St.Fight && !this.loose[this.squad[i]]
       if (land.roads.length) {
@@ -731,12 +765,12 @@ export class Sim {
     if (w.kind === 'melee') { this.strike(i, t, w, nx, nz); return }
     if (this.state[t] === St.Dying) return
     const clear = this.sees(i, t)
-    if (!clear && w.siege > 50 && rayHit?.kind === 'house' && this.breach(i, w, rayHit, nx, nz)) {
+    if (!clear && (w.siege > 30 || w.fire) && rayHit?.kind === 'house' && this.breach(i, w, rayHit, nx, nz)) {
       this.spent(i, w)
       return
     }
     // Sin ver al blanco no se le dispara, salvo en tiro curvo si algún compañero lo tiene localizado.
-    const direct = w.kind === 'bullet' || w.id === 'bazooka', known = this.time - this.spotted[t] < 3
+    const known = this.time - this.spotted[t] < 3
     if (posted && !clear && !over) this.leaveCover(i, 5)
     // Nadie tira a quien cruza el arma con un compañero.
     if (w.kind !== 'blast' && this.mate[t] >= 0) {
@@ -746,13 +780,23 @@ export class Sim {
       return
     }
     this.idle[i] = 0
-    this.blocked[i] = !clear && (direct || !known) ? 2 : w.kind === 'bullet' && this.cfg.friendlyFire && this.friendInLine(i, nx, nz, d) ? 1 : 0
+    this.blocked[i] = !clear && (w.direct || !known) ? 2 : w.kind === 'bullet' && this.cfg.friendlyFire && this.friendInLine(i, nx, nz, d) ? 1 : 0
     if (this.blocked[i]) { this.cool[i] = 0.3; return }
 
     this.lunge[i] = 1
     if (w.kind === 'bullet') this.shoot(i, t, w, d)
     else this.lob(i, w, dx, dz, d, this.y[t] + 0.9, this.vx[t], this.vz[t], clear)
     this.spent(i, w)
+  }
+
+  /** Quien huye, cae, sale despedido o se queda sin munición deja la pieza donde está. */
+  private abandon() {
+    this.gunners = this.gunners.filter(({ i, weapon }) => {
+      if (this.state[i] === St.Fight && !this.air[i] && this.weapon[i] === weapon) return true
+      this.relics.push({ weapon, x: this.px[i], z: this.pz[i], yaw: this.heading[i] })
+      this.weapon[i] = KNIFE; this.burst[i] = 0
+      return false
+    })
   }
 
   /** Recarga y munición tras disparar. */
@@ -949,7 +993,7 @@ export class Sim {
   /** Proyectil con trayectoria parabólica, anticipando el movimiento del blanco. */
   private lob(i: number, w: Weapon, dx: number, dz: number, d: number, ty: number, tvx: number, tvz: number, clear: boolean) {
     if (this.shots >= MAX_SHOTS) return
-    const oy = this.y[i] + (w.id === 'canon' ? 1.1 : 1.6), dy = ty - oy, dx0 = dx, dz0 = dz
+    const oy = this.y[i] + (!w.engine ? 1.6 : w.arc > 0.6 ? 3 : 1.1), dy = ty - oy, dx0 = dx, dz0 = dz
     let ang = 0, v = 0
     for (let k = 0; k < 2; k++) {
       ang = w.arc * Math.min(1, 0.25 + (0.75 * d) / w.range)
@@ -967,7 +1011,7 @@ export class Sim {
     const k = this.shots++
     this.sx[k] = this.x[i] + Math.sin(a) * 0.6; this.sy[k] = oy; this.sz[k] = this.z[i] + Math.cos(a) * 0.6
     this.svx[k] = Math.sin(a) * v * Math.cos(ang); this.svy[k] = v * Math.sin(ang); this.svz[k] = Math.cos(a) * v * Math.cos(ang)
-    this.sage[k] = 0; this.steam[k] = this.team[i]; this.sweapon[k] = this.weapon[i]
+    this.sage[k] = 0; this.slast[k] = -1; this.steam[k] = this.team[i]; this.sweapon[k] = this.weapon[i]
   }
 
   private near(x: number, z: number, fn: (j: number) => void) {
@@ -1151,6 +1195,7 @@ export class Sim {
         this.hurt(i, w.damage * f * 0.5, 0, dx / h, dz / h, 'rider')
         if (this.mount[i]) continue // el animal aguanta la sacudida
       } else this.hurt(i, w.damage * f, 0, dx / h, dz / h)
+      if (!w.power) continue // la vasija de fuego se rompe, no revienta
       const p = w.power * (0.25 + 0.75 * f) * (0.7 + this.rnd() * 0.5) * (dead ? 0.6 : 1)
       this.vx[i] = (dx / h) * p * 0.65; this.vz[i] = (dz / h) * p * 0.65; this.vy[i] = p * 0.75
       this.spin[i] = (this.rnd() < 0.5 ? -1 : 1) * (3 + this.rnd() * p * 0.7)
@@ -1167,6 +1212,68 @@ export class Sim {
       b.vx = (dx / (d || 1)) * p * 0.6; b.vz = (dz / (d || 1)) * p * 0.6; b.vy = p * 0.8
     }
     this.wreck(x, y, z, w, team)
+    if (w.fire) this.kindle(x, y, z, w, team as 0 | 1)
+  }
+
+  // ---------------------------------------------------------------- fuego
+
+  /** Se rompe una vasija ardiendo: arde el suelo, y puede prender lo que haya al lado. */
+  private kindle(x: number, y: number, z: number, w: Weapon, team: 0 | 1) {
+    if (Math.abs(x) < HALF_X && Math.abs(z) < HALF_Z && y < this.terrain.height(x, z) + 1.5)
+      this.blazes.push({ x, y: this.terrain.height(x, z), z, r: w.radius * 0.8, prop: null, left: w.fire, life: w.fire, hp: 0, team })
+    for (const p of this.terrain.props)
+      if (inside(p, x, z, w.radius * 0.6) && y < p.y + p.h + 1 && this.rnd() < (p.kind === 'tree' ? 0.95 : 0.8)) this.ignite(p, team)
+  }
+
+  /** Prende un árbol o un edificio. */
+  ignite(p: Prop, team: 0 | 1) {
+    if (p.kind === 'rock' || p.burning || p.down || p.charred) return
+    p.burning = true
+    const life = BURN[p.kind] * (0.8 + this.rnd() * 0.4)
+    this.blazes.push({ x: p.x, y: p.y, z: p.z, r: p.kind === 'tree' ? 1.2 : 0, prop: p, left: life, life, hp: p.hp, team })
+  }
+
+  private burn() {
+    for (let k = this.blazes.length - 1; k >= 0; k--) {
+      const b = this.blazes[k], p = b.prop
+      b.left -= DT
+      if (b.left <= 0 && p && !p.down) { this.batter(p, Infinity, this.rnd() * Math.PI * 2, b.team); b.left = b.life = EMBERS }
+      if (b.left <= 0) {
+        if (p) p.burning = false
+        this.blazes.splice(k, 1)
+        continue
+      }
+      // Escalonado: cada fuego se atiende cinco veces por segundo.
+      const every = 6
+      if ((this.tick + k) % every) continue
+      if (p && !p.down) {
+        if (!p.charred && b.left < b.life * 0.65) { p.charred = true; this.wrecks.push({ prop: p, what: 'charred', h: p.h }) }
+        // El fuego consume la casa poco a poco; el árbol aguanta en pie hasta el final.
+        if (p.kind === 'house') this.batter(p, (b.hp / b.life) * DT * every * 0.95, 0, b.team)
+        for (const q of this.terrain.props) {
+          if (q.burning || q.kind === 'rock' || q.down) continue
+          const d = Math.hypot(Math.max(0, Math.abs(q.x - p.x) - q.hw - p.hw), Math.max(0, Math.abs(q.z - p.z) - q.hd - p.hd))
+          if (d < LEAP && this.rnd() < SPREAD * DT * every) this.ignite(q, b.team)
+        }
+      }
+      this.scorch(b, DT * every)
+    }
+  }
+
+  /** Quema a quien está entre las llamas y hace que los demás se aparten. */
+  private scorch(b: Blaze, dt: number) {
+    const hw = b.prop && !b.r ? b.prop.hw + 0.7 : b.r, hd = b.prop && !b.r ? b.prop.hd + 0.7 : b.r, wary = 1.6
+    for (let i = 0; i < this.n; i++) {
+      const dx = this.x[i] - b.x, dz = this.z[i] - b.z
+      if (Math.abs(dx) > hw + wary || Math.abs(dz) > hd + wary || this.state[i] >= St.Dead || this.air[i]) continue
+      if (b.prop && this.cover[i] === b.prop) this.leaveCover(i, 5)
+      if (this.team[i] === b.team && !this.cfg.friendlyFire) continue
+      const d = Math.hypot(dx, dz) || 1
+      this.hot[i] = this.time + dt * 1.5; this.hotX[i] = dx / d; this.hotZ[i] = dz / d
+      const off = b.prop && !b.r ? Math.max(Math.abs(dx) - hw, Math.abs(dz) - hd) : d - b.r
+      this.heat[i] = Math.max(0, Math.min(1, 0.8 - off / wary))
+      if (off < 0) this.hurt(i, SCORCH * dt, 0, 0, 0)
+    }
   }
 
   /** Daño de una explosión a edificios y árboles, y lo que se les viene encima a los de alrededor. */
@@ -1176,18 +1283,23 @@ export class Sim {
       const dx = p.x - x, dz = p.z - z
       const d = Math.hypot(Math.max(0, Math.abs(dx) - p.hw), Math.max(0, Math.abs(dz) - p.hd), Math.max(0, y - p.y - p.h))
       if (d >= w.radius) continue
-      const h = p.h, what = this.terrain.damage(p, w.siege * (1 - d / w.radius), Math.atan2(dx, dz))
-      if (!what) continue
-      this.wrecks.push({ prop: p, what, h })
-      if (p.kind !== 'house') continue
-      for (let i = 0; i < this.n; i++) {
-        if (!inside(p, this.x[i], this.z[i], 1.8)) continue
-        // Los cuerpos del tejado se quedan sin apoyo.
-        if (this.y[i] > p.y + 1 && !this.air[i] && !this.mount[i]) { this.air[i] = 1; this.vy[i] = 0; this.spin[i] = this.rnd() * 4 - 2 }
-        if (this.team[i] === team && !this.cfg.friendlyFire) continue
-        const ox = this.x[i] - p.x, oz = this.z[i] - p.z, l = Math.hypot(ox, oz) || 1
-        this.hurt(i, what === 'down' ? 85 : 35, 0.1, ox / l, oz / l)
-      }
+      this.batter(p, w.siege * (1 - d / w.radius), Math.atan2(dx, dz), team)
+    }
+  }
+
+  /** Daña un edificio o un árbol; si se viene abajo, alcanza a los de alrededor. */
+  private batter(p: Prop, amount: number, dir: number, team: number) {
+    const h = p.h, what = this.terrain.damage(p, amount, dir)
+    if (!what) return
+    this.wrecks.push({ prop: p, what, h })
+    if (p.kind !== 'house') return
+    for (let i = 0; i < this.n; i++) {
+      if (!inside(p, this.x[i], this.z[i], 1.8)) continue
+      // Los cuerpos del tejado se quedan sin apoyo.
+      if (this.y[i] > p.y + 1 && !this.air[i] && !this.mount[i]) { this.air[i] = 1; this.vy[i] = 0; this.spin[i] = this.rnd() * 4 - 2 }
+      if (this.team[i] === team && !this.cfg.friendlyFire) continue
+      const ox = this.x[i] - p.x, oz = this.z[i] - p.z, l = Math.hypot(ox, oz) || 1
+      this.hurt(i, what === 'down' ? 85 : 35, 0.1, ox / l, oz / l)
     }
   }
 
@@ -1289,6 +1401,7 @@ export class Sim {
         this.sx[k] += this.svx[k] * h; this.sy[k] += this.svy[k] * h; this.sz[k] += this.svz[k] * h
         this.sage[k] += h
         const x = this.sx[k], y = this.sy[k], z = this.sz[k]
+        if (w.kind === 'ball') { gone = this.roll(k, w, h); continue }
         const inBoard = Math.abs(x) < HALF_X && Math.abs(z) < HALF_Z
         const soil = inBoard ? this.terrain.height(x, z) : 0
         let hit = -1
@@ -1303,7 +1416,7 @@ export class Sim {
           })
         }
         const ground = inBoard && y <= soil
-        const wall = inBoard && !!this.terrain.solidAt(x, y, z)
+        const wall = inBoard && !!this.barrier(k, w)
         if (hit >= 0 || ground || wall) {
           gone = true
           if (w.kind === 'blast') {
@@ -1323,8 +1436,61 @@ export class Sim {
     }
   }
 
+  /** Obstáculo con el que choca un proyectil. La artillería se planta donde los árboles de al lado no le estorben. */
+  private barrier(k: number, w: Weapon) {
+    const p = this.terrain.solidAt(this.sx[k], this.sy[k], this.sz[k])
+    return p?.kind === 'tree' && w.engine && this.sage[k] < 0.5 && this.svy[k] > 0 ? undefined : p
+  }
+
+  /** Bala o roca maciza: arrolla a quien pilla, tumba árboles, golpea muros y rebota hasta pararse. */
+  private roll(k: number, w: Weapon, h: number): boolean {
+    const T = this.terrain, x = this.sx[k], y = this.sy[k], z = this.sz[k], r = w.shot[0] / 2
+    if (Math.abs(x) >= HALF_X || Math.abs(z) >= HALF_Z) return y < -60
+    let v = Math.hypot(this.svx[k], this.svy[k], this.svz[k])
+    const wall = this.barrier(k, w)
+    if (wall) {
+      const flat = Math.hypot(this.svx[k], this.svz[k]) || 1, ux = this.svx[k] / flat, uz = this.svz[k] / flat
+      if (v > 8 && wall.kind !== 'rock') this.batter(wall, w.siege * Math.min(1, v / 18), Math.atan2(ux, uz), this.steam[k])
+      // Un árbol tronchado o un muro ya caído no la detienen del todo.
+      const keep = wall.down ? 0.6 : -0.15
+      if (!wall.down) { this.sx[k] -= this.svx[k] * h * 1.5; this.sz[k] -= this.svz[k] * h * 1.5 }
+      this.svx[k] *= keep; this.svz[k] *= keep
+      v = Math.hypot(this.svx[k], this.svy[k], this.svz[k])
+    }
+    if (v > 5) {
+      const ux = this.svx[k] / v, uz = this.svz[k] / v, force = Math.min(1, v / 20)
+      this.near(x, z, j => {
+        if (j === this.slast[k] || this.state[j] >= St.Dying || this.air[j]) return
+        if (this.team[j] === this.steam[k] && (!this.cfg.friendlyFire || this.sage[k] < 0.35)) return
+        if (y - r > this.y[j] + 1.85 || y + r < this.y[j] - this.seat[j] || Math.hypot(this.x[j] - x, this.z[j] - z) > w.solid + this.bulk[j]) return
+        this.slast[k] = j
+        this.hurt(j, w.damage * force, w.lethal * force, ux, uz, y < this.y[j] ? 'beast' : 'rider')
+        const heavy = this.mount[j] ? 0.6 : 0.88
+        this.svx[k] *= heavy; this.svz[k] *= heavy
+        if (this.mount[j]) return
+        this.air[j] = 1; this.vy[j] = 1.5 + this.rnd() * 2
+        this.vx[j] = ux * v * 0.16 + (this.rnd() - 0.5) * 2; this.vz[j] = uz * v * 0.16 + (this.rnd() - 0.5) * 2
+        this.spin[j] = (this.rnd() - 0.5) * 8
+      })
+    }
+    const soil = T.height(x, z) + r
+    if (y > soil) return false
+    this.sy[k] = soil
+    // Rebota según la cuesta y pierde impulso; rueda hasta pararse.
+    const gx = (T.height(x + 0.5, z) - T.height(x - 0.5, z)), gz = (T.height(x, z + 0.5) - T.height(x, z - 0.5)), l = Math.hypot(gx, 1, gz)
+    const into = (this.svx[k] * -gx + this.svy[k] - this.svz[k] * gz) / l
+    if (into < 0) {
+      const hard = into < -1.5, back = -into * (hard ? 1.35 : 1), rub = hard ? w.bounce : Math.max(0, 1 - (4 * h) / Math.max(0.1, v))
+      this.svx[k] = (this.svx[k] - (gx / l) * back) * rub; this.svz[k] = (this.svz[k] - (gz / l) * back) * rub
+      this.svy[k] += back / l
+    }
+    if (Math.hypot(this.svx[k], this.svy[k], this.svz[k]) > 1.5 && this.sage[k] < 20) return false
+    this.stuck.push({ x, y: soil, z, vx: this.svx[k], vy: 0, vz: this.svz[k], weapon: this.sweapon[k] })
+    return true
+  }
+
   private removeShot(k: number) {
     const l = --this.shots
-    for (const a of [this.sx, this.sy, this.sz, this.svx, this.svy, this.svz, this.sage, this.steam, this.sweapon]) a[k] = a[l]
+    for (const a of [this.sx, this.sy, this.sz, this.svx, this.svy, this.svz, this.sage, this.steam, this.sweapon, this.slast]) a[k] = a[l]
   }
 }
