@@ -663,8 +663,8 @@ describe('figuras de los soldados', () => {
     expect(r.getCenter(new THREE.Vector3()).distanceTo(l.getCenter(new THREE.Vector3()))).toBeGreaterThan(0.6)
   })
 
-  /** Lo que llevan de más, con cualquier detalle, oficiales (penacho y capa) y estandartes (paño y franja). */
-  const badges = () => mb.sim.rank.filter(Boolean).length * 2
+  /** Lo que llevan de más, con cualquier detalle, oficiales (penacho y capa), estandartes (paño y franja) y armaduras (casco, y con la pesada también peto). */
+  const badges = () => mb.sim.rank.filter(Boolean).length * 2 + mb.sim.armor.reduce((s, a) => s + a, 0)
   it('R39 R66 de lejos se quedan en cabeza y cuerpo, y de cerca solo llevan detalle los que se ven', () => {
     set($<HTMLSelectElement>('size'), '1'); set($<HTMLSelectElement>('preset'), '2')
     mb.view.unframe(); (mb.view as unknown as { goal: null }).goal = null
