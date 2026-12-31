@@ -883,7 +883,8 @@ describe('demostración', () => {
   })
 
   it('R81 en un móvil hay menos soldados', () => {
-    const most = () => { let n = 0; begin(); for (let k = 0; k < 16; k++) { n = Math.max(n, mb.sim.n); $('next').click() } home(); return n }
+    // Tres vueltas a todas las clases: con una sola, 2 de cada 100 veces ninguna pasaba de 600.
+    const most = () => { let n = 0; begin(); for (let k = 0; k < 48; k++) { n = Math.max(n, mb.sim.n); $('next').click() } home(); return n }
     expect(most()).toBeGreaterThan(600)
     const real = window.matchMedia
     window.matchMedia = (q => ({ matches: q.includes('coarse') })) as typeof matchMedia

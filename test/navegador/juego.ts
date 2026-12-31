@@ -47,7 +47,10 @@ export async function open(page: Page, { still = false, url = '/', menu = false 
   await page.goto(url)
   await expect(page.locator('#stage canvas')).toBeVisible()
   if (still) await page.evaluate(() => window.tick(1))
-  if (!menu) await page.click('#play')
+  if (menu) return
+  await page.click('#play')
+  // El lienzo cambia de ancho al salir del menú, un poco después que la página; en un equipo lento se capturaba antes.
+  await page.waitForFunction(() => { const c = document.querySelector<HTMLCanvasElement>('#stage canvas')!; return document.body.dataset.mode === 'setup' && c.clientWidth === c.parentElement!.clientWidth }, null, { polling: 20 })
 }
 
 /** Pulsa una opción del menú desplegable de la batalla, y lo deja recogido. */
