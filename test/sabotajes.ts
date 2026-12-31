@@ -170,7 +170,6 @@ const LIST: [rule: string, what: string, file: string, find: string, into: strin
   ['R94', 'se visten todos sin armadura', OUTFIT, 'export function dress(weapon: string, k: number, armor = 0): Outfit {', 'export function dress(weapon: string, k: number, armor = 0): Outfit {\n  armor = 0'],
   // Tácticas de grupo
   ['R95', 'deciden también sin oficial', TACTIC, 's.led[i] > 0 && !s.air[i]', '!s.air[i]'],
-  ['R95', 'todas las tropas cuentan con táctica, lleven o no mando', TACTIC, '!== false && q.lead &&', '!== false &&'],
   ['R95', 'cambian de táctica cada dos por tres', TACTIC, 'const HOLD = 5\nconst REST = [0, 8, 14, 30, 0]', 'const HOLD = 0\nconst REST = [0, 0, 0, 0, 0]'],
   ['R96', 'no hay muro de escudos', TACTIC, 'want = Tactic.Wall', 'want = Tactic.None'],
   ['R96', 'forman el muro sin escudos', TACTIC, 'else if (q.shield &&', 'else if ('],

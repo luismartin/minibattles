@@ -2013,10 +2013,11 @@ describe('tácticas de grupo', () => {
     expect(front.filter(i => s.mate[i] >= 0).length).toBeGreaterThan(20)
     expect(kind(s, 2)).toBe(Tactic.Reserve); expect(own.filter(i => s.mate[i] >= 0)).toHaveLength(0)
     expect(mean(front, i => s.x[i]) - mean(own, i => s.x[i])).toBeGreaterThan(9)
-    // Se abre un hueco en un extremo de la línea.
-    for (const i of front) if (s.z[i] > 6) s.state[i] = St.Dead
-    walk(s, 7)
-    expect(kind(s, 2)).not.toBe(Tactic.Reserve)
+    // Se abre un hueco en un extremo de la línea: acude por él mucho antes de que falte un tercio de los de delante.
+    for (const i of front) if (s.z[i] > 15) s.state[i] = St.Dead
+    expect(until(s, 4, () => kind(s, 2) !== Tactic.Reserve)).toBe(true)
+    expect(front.filter(i => s.state[i] === St.Fight).length).toBeGreaterThan(120 * 0.7)
+    walk(s, 2)
     expect(own.filter(i => s.errand[i] >= 0 || s.mate[i] >= 0).length).toBeGreaterThan(15)
     walk(s, 5)
     expect(mean(own.filter(i => s.state[i] === St.Fight), i => s.z[i])).toBeGreaterThan(4)
