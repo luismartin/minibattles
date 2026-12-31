@@ -676,6 +676,24 @@ describe('figuras de los soldados', () => {
     for (const m of [Mood.Thrill, Mood.Joy]) expect(FACES[m].curve).toBeGreaterThan(0)
   })
 
+  it('R78 el agotado se encorva y jadea con cualquier detalle, baja el arma y se le nota en la cara', () => {
+    for (const look of ['bar', 'figure', 'face'] as const) {
+      const fresh = pair(), spent = pair(); spent.fatigue.fill(1)
+      /** Cuánto se inclina hacia delante, en radianes. */
+      const stoop = (s: Sim) => { const t = draw(s, true, look).trunk; return Math.acos(t[5] / Math.hypot(t[4], t[5], t[6])) }
+      expect(stoop(fresh), look).toBeLessThan(0.01); expect(stoop(spent), look).toBeGreaterThan(0.2)
+      const breath = [0, 0.3, 0.6].map(t => { spent.time = t; return stoop(spent) })
+      expect(Math.max(...breath) - Math.min(...breath), look).toBeGreaterThan(0.02)
+      const mild = pair(); mild.fatigue.fill(0.3) // un poco cansado no se nota
+      expect(draw(mild, true, look).trunk).toEqual(draw(fresh, true, look).trunk)
+    }
+    const s = pair('garrote'), tip = () => { const d = draw(s); return d.box(d.held, 0).max.y }, ready = tip()
+    s.fatigue.fill(1); expect(tip()).toBeLessThan(ready - 0.5)
+    expect(mood(s, 0, 0, 0)).toBe(Mood.Weary)
+    s.mate[0] = 1; expect(mood(s, 0, 0, 0)).toBe(Mood.Weary); expect(mood(s, 0, 1, 0)).toBe(Mood.Shout)
+    s.mate[0] = -1; s.state[0] = St.Flee; expect(mood(s, 0, 0, 0)).toBe(Mood.Fear)
+  })
+
   it('R69 las expresiones solo se dibujan de cerca', () => {
     const count = (look: Look) => draw(pair(), true, look).n.limbs
     expect(count('face')).toBeGreaterThan(count('full')); expect(count('full')).toBeGreaterThan(count('plain'))

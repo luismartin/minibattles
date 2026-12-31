@@ -797,6 +797,156 @@ describe('cuerpo a cuerpo', () => {
   })
 })
 
+describe('cansancio', () => {
+  const tired = (s: Sim, team: number) => { let sum = 0, k = 0; for (let i = 0; i < s.n; i++) if (s.team[i] === team && s.state[i] === St.Fight) { sum += s.fatigue[i]; k++ } return sum / k }
+
+  it('R76 batirse y correr cansan, y quieto se recupera el aliento', () => {
+    const s = battle(['espada', 1], ['espada', 1])
+    s.x[0] = -1; s.x[1] = 1; s.z.fill(0)
+    for (let t = 0; t < 20; t += DT) { s.step(); s.hp.fill(100); s.guard.fill(1) }
+    expect(s.mate[0]).toBe(1)
+    expect(s.fatigue[0]).toBeGreaterThan(0.15); expect(s.fatigue[1]).toBeGreaterThan(0.15)
+    const r = battle(['espada', 1], ['punos', 1], { fleeRatio: 9 })
+    r.state[0] = St.Flee; r.x[0] = 40; r.x[1] = 55; r.z.fill(0)
+    for (let t = 0; t < 12; t += DT) r.step()
+    expect(r.fatigue[0]).toBeGreaterThan(0.1)
+    const rest = battle(['espada', 1], ['punos', 1])
+    rest.fatigue.fill(0.8)
+    for (let t = 0; t < 15; t += DT) { rest.timer.fill(1); rest.step() }
+    expect(rest.fatigue[0]).toBeLessThan(0.6)
+    for (let t = 0; t < 40; t += DT) { rest.timer.fill(1); rest.step() }
+    expect(rest.fatigue[0]).toBe(0)
+  })
+
+  it('R76 el caballo al galope también se cansa', () => {
+    const s = new Sim({ squads: [{ ...squad(0, 'espada', 1, 40), mount: 'horse' }, squad(1, 'punos', 1, 40)], friendlyFire: true, fleeRatio: 9, seed: 2 })
+    s.z.fill(0)
+    let most = 0
+    for (let t = 0; t < 14; t += DT) { s.step(); most = Math.max(most, s.fatigue[0]) }
+    expect(most).toBeGreaterThan(0.02)
+  })
+
+  it('R76 el agotado va más despacio y huye antes', () => {
+    const far = (fatigue: number) => {
+      const s = battle(['espada', 1], ['espada', 1], {}, 35)
+      const x = s.x[0]
+      for (let t = 0; t < 6; t += DT) { s.fatigue[0] = fatigue; s.timer[1] = 1; s.step() }
+      return s.x[0] - x
+    }
+    expect(far(1)).toBeLessThan(far(0) * 0.85)
+    const fled = (fatigue: number) => {
+      let k = 0
+      for (let seed = 1; seed <= 10; seed++) {
+        const s = battle(['espada', 100], ['espada', 200], { seed, fleeRatio: 1 })
+        for (let i = 0; i < 40; i++) s.state[i] = St.Dead
+        s.brave.fill(1)
+        for (let t = 0; t < 3; t += DT) { s.fatigue.fill(fatigue); s.timer.fill(1); s.step() }
+        k += s.counts[0].flee
+      }
+      return k
+    }
+    expect(fled(1)).toBeGreaterThan(fled(0) * 1.5)
+  }, 30000)
+
+  it('R76 unas tropas de refresco vencen a otras iguales pero agotadas', () => {
+    let won = 0
+    for (let seed = 1; seed <= 8; seed++) {
+      const s = battle(['espada', 80], ['espada', 80], { seed }, 10)
+      for (let i = 80; i < 160; i++) s.fatigue[i] = 1
+      if (run(s, 400).winner === 0) won++
+    }
+    expect(won).toBeGreaterThanOrEqual(7)
+  }, 30000)
+
+  it('R76 los que se baten se cansan, y los que esperan detrás siguen frescos', () => {
+    const s = battle(['espada', 200], ['espada', 200], { fleeRatio: 9 }, 10)
+    let front = 0, back = 0
+    run(s, 40, () => {
+      if (s.time < 25 || s.tick % 30) return
+      for (let i = 0; i < s.n; i++) if (s.state[i] === St.Fight) { if (s.mate[i] >= 0) front = Math.max(front, s.fatigue[i]); else back += s.fatigue[i] < 0.1 ? 1 : 0 }
+    })
+    expect(front).toBeGreaterThan(0.25); expect(back).toBeGreaterThan(5)
+    expect(tired(s, 0)).toBeLessThan(0.7)
+  })
+})
+
+describe('flancos y retaguardia', () => {
+  /** Media de lo que hacen muchos golpes iguales, según hacia dónde mire quien los recibe; el atacante golpea hacia +x. */
+  const blow = (heading: number, shield = false) => {
+    let harm = 0, dread = 0, blocked = 0
+    const s = new Sim({ squads: [squad(0, 'espada', 1), { ...squad(1, 'espada', 1), shield }], friendlyFire: true, fleeRatio: 9, seed: 5 }), espada = WEAPONS.find(w => w.id === 'espada')!
+    const u = s as unknown as { hurt(i: number, d: number): void; foil(i: number, t: number, x: number, z: number): void; blocks(i: number, c: number, x: number, z: number): boolean }
+    u.hurt = (_i, d) => { harm += d }
+    s.heading[1] = heading
+    for (let k = 0; k < 3000; k++) { s.dread[1] = 0; u.foil(0, 1, 1, 0); dread += s.dread[1]; if (u.blocks(1, espada.block, 1, 0)) blocked++ }
+    return { harm: harm / 3000, dread: dread / 3000, blocked: blocked / 3000 }
+  }
+  it('R77 por el flanco hiere y asusta más que de frente, y por la espalda todavía más', () => {
+    const front = blow(-Math.PI / 2), flank = blow(0), other = blow(Math.PI), back = blow(Math.PI / 2)
+    for (const f of [flank, other]) {
+      expect(f.harm).toBeGreaterThan(front.harm * 1.3); expect(back.harm).toBeGreaterThan(f.harm * 1.1)
+      expect(f.dread).toBeGreaterThan(front.dread + 0.1); expect(back.dread).toBeGreaterThan(f.dread + 0.1)
+    }
+  })
+  it('R47 R77 el escudo solo protege de frente, también en la refriega', () => {
+    const bare = blow(0), flank = blow(0, true), front = blow(-Math.PI / 2, true)
+    expect(flank.harm).toBeCloseTo(bare.harm, 0)
+    expect(front.harm).toBeLessThan(blow(-Math.PI / 2).harm * 0.6)
+    expect(front.blocked).toBeGreaterThan(0.4); expect(flank.blocked).toBe(0); expect(blow(Math.PI / 2, true).blocked).toBe(0)
+  })
+  it('R77 un golpe suelto y el arrollón de un caballo también cuentan por dónde llegan', () => {
+    const s = battle(['espada', 1], ['punos', 1]), got: number[] = []
+    const u = s as unknown as { hurt(i: number, d: number): void; strike(i: number, t: number, w: unknown, x: number, z: number): void }
+    u.hurt = (_i, d) => { got.push(d) }
+    const mean = (h: number) => { got.length = 0; s.heading[1] = h; for (let k = 0; k < 2000; k++) u.strike(0, 1, WEAPONS[s.weapon[0]], 1, 0); return got.reduce((a, b) => a + b, 0) / 2000 }
+    const front = mean(-Math.PI / 2), flank = mean(0), back = mean(Math.PI / 2)
+    expect(flank).toBeGreaterThan(front * 1.3); expect(back).toBeGreaterThan(flank * 1.1)
+    const crush = (h: number) => {
+      const s = new Sim({ squads: [{ ...squad(0, 'espada', 1), mount: 'horse' }, squad(1, 'punos', 1)], friendlyFire: true, fleeRatio: 9, seed: 5 }), b = s.beasts[0]
+      const v = s as unknown as { hurt(i: number, d: number): void; trample(b: unknown, v: number): void }
+      let harm = 0
+      v.hurt = (_i, d) => { harm = d }
+      s.x[0] = b.x = 0; s.z[0] = b.z = 0; s.x[1] = 1.2; s.z[1] = 0; s.step()
+      b.x = 0; b.z = 0; b.heading = Math.PI / 2; s.x[1] = 1.2; s.z[1] = 0; s.heading[1] = h; s.timer[1] = 0
+      v.trample(b, 8)
+      return harm
+    }
+    expect(crush(-Math.PI / 2)).toBeGreaterThan(0)
+    expect(crush(0)).toBeGreaterThan(crush(-Math.PI / 2) * 1.1); expect(crush(Math.PI / 2)).toBeGreaterThan(crush(0) * 1.1)
+  })
+  it('R77 el susto hace huir antes, y se pasa', () => {
+    const fled = (dread: number) => {
+      let k = 0
+      for (let seed = 1; seed <= 10; seed++) {
+        const s = battle(['espada', 100], ['espada', 200], { seed, fleeRatio: 1 })
+        for (let i = 0; i < 40; i++) s.state[i] = St.Dead
+        s.brave.fill(1)
+        for (let t = 0; t < 3; t += DT) { s.dread.fill(dread); s.timer.fill(1); s.step() }
+        k += s.counts[0].flee
+      }
+      return k
+    }
+    expect(fled(1)).toBeGreaterThan(fled(0) * 1.5)
+    const s = battle(['espada', 1], ['espada', 1])
+    s.dread[0] = 1
+    for (let t = 0; t < 20; t += DT) { s.timer.fill(1); s.step() }
+    expect(s.dread[0]).toBe(0)
+  })
+  it('R77 quien acosa a uno que ya se bate lo rodea hasta darle por el flanco o por la espalda', () => {
+    let round = 0
+    for (let seed = 1; seed <= 20; seed++) {
+      const s = battle(['espada', 2], ['espada', 1], { seed, fleeRatio: 9 })
+      s.x.set([-0.8, -1.2, 0.8]); s.z.set([0, 0.9, 0])
+      for (let t = 0; t < 12; t += DT) {
+        s.step(); s.hp.fill(100); s.guard.fill(1)
+        const i = s.mate[2] === 0 ? 1 : 0, dx = s.x[2] - s.x[i], dz = s.z[2] - s.z[i], d = Math.hypot(dx, dz)
+        if (s.mate[2] >= 0 && d < 2.2 && (Math.sin(s.heading[2]) * dx + Math.cos(s.heading[2]) * dz) / d > 0.3) { round++; break }
+      }
+    }
+    expect(round).toBeGreaterThan(15)
+  })
+})
+
 describe('arqueros', () => {
   it('R48 en ejércitos mixtos no suelen quedar solo arqueros, y de lejos la flecha hiere menos', () => {
     let only = 0
