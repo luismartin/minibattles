@@ -1,4 +1,5 @@
 import { canLead, canTight, isEngine, isTight, randomLayout, type Rect, type Squad } from './sim/formation'
+import { ARMOR, type ArmorId } from './sim/armor'
 import { setBoard } from './sim/board'
 import { DT, Sim } from './sim/sim'
 import { Terrain, type Point } from './sim/terrain'
@@ -132,6 +133,9 @@ function squadRow(q: Squad) {
   tight.onchange = () => { q.tight = tight.checked; deploy() }
   const led = canLead(q), lead = el('input', { type: 'checkbox', checked: led && !!q.lead, disabled: !led, ariaLabel: 'Oficiales y estandartes' })
   lead.onchange = () => { q.lead = lead.checked; deploy() }
+  const plate = el('select', { ariaLabel: 'Armadura', disabled: !led }, ...ARMOR.map(a => el('option', { value: a.id, textContent: a.name })))
+  plate.value = led ? q.armor ?? 'none' : 'none'
+  plate.onchange = () => { q.armor = plate.value as ArmorId; deploy() }
   const count = el('input', { type: 'number', min: '1', max: String(room(q)), value: String(q.count), ariaLabel: 'Número de soldados' })
   const apply = () => {
     q.count = Math.max(1, Math.min(room(q), Math.floor(+count.value) || 1))
@@ -144,7 +148,7 @@ function squadRow(q: Squad) {
   place.onclick = () => (drawing === q.id ? stopDrawing() : startDrawing(q.id))
   const del = el('button', { textContent: 'Quitar' })
   del.onclick = () => { squads = squads.filter(o => o !== q); if (drawing === q.id) stopDrawing(); else drawPanel(); deploy() }
-  return el('div', { className: 'squad' }, weapon, mount, count, place, del,
+  return el('div', { className: 'squad' }, weapon, mount, plate, count, place, del,
     el('label', { className: 'check' }, shield, free ? 'Con escudo' : 'Sin mano libre para el escudo'),
     ranks ? el('label', { className: 'check' }, tight, 'En formación cerrada') : '',
     led ? el('label', { className: 'check' }, lead, 'Con oficiales y estandartes') : '')

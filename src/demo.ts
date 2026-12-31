@@ -4,6 +4,8 @@
  */
 import { HALF_X, HALF_Z, setBoard } from './sim/board'
 import { gapOf, randomLayout, type Rect, type Squad } from './sim/formation'
+import { isEngine } from './sim/formation'
+import type { ArmorId } from './sim/armor'
 import type { MountId } from './sim/mounts'
 import { WEAPONS } from './sim/weapons'
 import { LANDS, type Land } from './presets'
@@ -18,7 +20,7 @@ export interface Show { kind: string; plan: Plan; land: string; ground: Land; sc
 
 type Rnd = () => number
 /** `share`: parte de la fuerza de su ejército. `wings`: se reparte entre los dos flancos. */
-interface Troop { weapon: string; share: number; mount?: MountId; shield?: boolean; tight?: boolean; lead?: boolean; wings?: boolean }
+interface Troop { weapon: string; share: number; mount?: MountId; shield?: boolean; tight?: boolean; lead?: boolean; armor?: ArmorId; wings?: boolean }
 type Plan = 'frente' | 'azar' | 'emboscada' | 'cerco'
 interface Kind {
   name: string
@@ -43,8 +45,9 @@ const WORTH: Record<string, number> = {
   punos: 0.4, garrote: 0.8, espada: 1, pica: 0.95, lanza: 1.1, arco: 1, rifle: 3, metralleta: 6, granada: 3.5, bazooka: 6,
   catapulta: 14, 'catapulta-fuego': 14, 'canon-bala': 18, 'canon-granada': 35, canon: 60,
 }
+const CLAD = { none: 1, light: 1.04, heavy: 1.08 }
 const RIDE = { foot: 1, horse: 2.2, elephant: 14 }
-const worth = (t: Troop) => WORTH[t.weapon] * RIDE[t.mount ?? 'foot'] * (t.shield ? 1.3 : 1) * (t.lead ? 1.04 : 1)
+const worth = (t: Troop) => WORTH[t.weapon] * RIDE[t.mount ?? 'foot'] * (t.shield ? 1.3 : 1) * (t.lead ? 1.04 : 1) * CLAD[t.armor ?? 'none']
 
 const pick = <T>(r: Rnd, list: readonly T[]) => list[Math.min(list.length - 1, Math.floor(r() * list.length))]
 const between = (r: Rnd, a: number, b: number) => a + (b - a) * r()
@@ -78,11 +81,11 @@ export const KINDS: Kind[] = [
     },
   },
   {
-    name: 'Arqueros a caballo', size: [220, 620], lands: ['Llanura', 'Colinas'], plans: ['frente', 'cerco'], gap: [22, 30], edge: 0.89,
+    name: 'Arqueros a caballo', size: [220, 620], lands: ['Llanura', 'Colinas'], plans: ['frente', 'cerco'], gap: [22, 30], edge: 0.82,
     armies: () => [[{ weapon: 'arco', share: 4, mount: 'horse' }, { weapon: 'espada', share: 2, mount: 'horse', wings: true }], [{ weapon: 'espada', share: 5, shield: true }, { weapon: 'arco', share: 2 }]],
   },
   {
-    name: 'Elefantes de guerra', size: [200, 650], lands: [...OPEN, 'Bosque'], plans: ['frente'], gap: [18, 26], edge: 0.46,
+    name: 'Elefantes de guerra', size: [200, 650], lands: [...OPEN, 'Bosque'], plans: ['frente'], gap: [18, 26], edge: 0.47,
     armies: r => [[{ weapon: pick(r, ['arco', 'lanza']), share: 4, mount: 'elephant' }, { weapon: 'espada', share: 3 }], [{ weapon: 'lanza', share: 2 }, { weapon: 'pica', share: 3 }, { weapon: 'espada', share: 2, mount: 'horse', wings: true }]],
   },
   {
@@ -208,6 +211,11 @@ export function stage(kind: Kind, most: number, r: Rnd = Math.random, not = ''):
   // Oficiales y estandartes: casi siempre en los dos ejércitos o en ninguno, y de vez en cuando en uno solo.
   const chiefs = r(), led = chiefs < 0.5 ? [true, true] : chiefs < 0.6 ? [true, false] : chiefs < 0.7 ? [false, true] : [false, false]
   sides.forEach((t, i) => { if (led[i]) for (const q of t) q.lead = true })
+  // Armaduras: un ejército va sin ellas, con ligeras o lo mejor armado que puede; la pesada, para quien pelea cuerpo a cuerpo.
+  for (const army of sides) {
+    const best = pick(r, ['none', 'light', 'light', 'heavy'] as const)
+    for (const q of army) if (!isEngine(q.weapon) && best !== 'none') q.armor = best === 'heavy' && ['espada', 'pica', 'garrote'].includes(q.weapon) ? 'heavy' : 'light'
+  }
   const units = (k: number) => {
     const count = (f: number) => sides.map((t, i) => muster(t, f * (i ? edge : 1)))
     let f = total

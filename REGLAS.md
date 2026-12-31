@@ -84,6 +84,13 @@ Todo lo que se ha pedido para Minibattles. Cada regla tiene al menos una prueba 
 - **R49** Nadie dispara a quien cruza el arma con un compañero; si eso los deja sin blancos, algunos arqueros sacan el cuchillo y acuden.
 - **R63** Los tiradores que se quedan sin blanco limpio no esperan parados: si detrás hay tiradores o artillería despejados, rodean la refriega y se acercan hasta tenerlos a tiro.
 
+## Armaduras
+
+- **R91** La armadura, ligera o pesada, reduce las heridas. Protege mucho de espadas y flechas y poco de balas, bombas y artillería; nada de caídas ni del fuego, y al caballo no lo cubre.
+- **R92** A cambio pesa: se va más despacio y uno se cansa antes, más cuanto más protege.
+- **R93** Se elige en la preparación, tropa a tropa. Los artilleros no llevan.
+- **R94** Se ve quién la lleva, con cualquier detalle. Vestidos, lo que llevan es lo que protege: el casco es de la armadura, y el peto, de la pesada, ambos de la época de su arma.
+
 ## Fuego de supresión
 
 - **R89** Bajo fuego de fusiles, metralletas, explosivos o artillería, los soldados se agachan y avanzan menos aunque no les den. En unos segundos sin disparos cerca se rehacen. Se ve con cualquier detalle.

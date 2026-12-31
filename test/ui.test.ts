@@ -273,6 +273,16 @@ describe('interfaz', () => {
     expect(box()).toBeUndefined()
   })
 
+  it('R93 la armadura de cada tropa se elige en el panel; los artilleros no llevan', () => {
+    const row = () => all('.team[data-t="0"] .squad')[0], weapon = () => row().querySelector<HTMLSelectElement>('select')!, plate = () => row().querySelectorAll<HTMLSelectElement>('select')[2]
+    set(weapon(), 'espada')
+    expect([...plate().options].map(o => o.textContent)).toEqual(['Sin armadura', 'Armadura ligera', 'Armadura pesada'])
+    for (const [id, k] of [['heavy', 2], ['light', 1], ['none', 0], ['heavy', 2]] as const) { set(plate(), id); expect(mb.sim.armor[0], id).toBe(k); expect(mb.sim.armor[mb.sim.n - 1]).toBe(0) }
+    set(weapon(), 'canon')
+    expect(plate().disabled).toBe(true); expect(plate().value).toBe('none'); expect(mb.sim.armor[0]).toBe(0)
+    set(weapon(), 'espada'); set(plate(), 'none')
+  })
+
   it('R62 la formación cerrada se elige en el panel, solo a pie y cuerpo a cuerpo', () => {
     const weapon = () => all<HTMLSelectElement>('.team[data-t="0"] .squad select')[0], row = () => all('.team[data-t="0"] .squad')[0]
     const box = () => [...row().querySelectorAll('label')].find(l => l.textContent === 'En formación cerrada')?.querySelector('input')!
@@ -653,8 +663,8 @@ describe('figuras de los soldados', () => {
     expect(r.getCenter(new THREE.Vector3()).distanceTo(l.getCenter(new THREE.Vector3()))).toBeGreaterThan(0.6)
   })
 
-  /** Lo que llevan de más, con cualquier detalle, oficiales (penacho y capa) y estandartes (paño y franja). */
-  const badges = () => mb.sim.rank.filter(Boolean).length * 2
+  /** Lo que llevan de más, con cualquier detalle, oficiales (penacho y capa), estandartes (paño y franja) y armaduras (casco, y con la pesada también peto). */
+  const badges = () => mb.sim.rank.filter(Boolean).length * 2 + mb.sim.armor.reduce((s, a) => s + a, 0)
   it('R39 R66 de lejos se quedan en cabeza y cuerpo, y de cerca solo llevan detalle los que se ven', () => {
     set($<HTMLSelectElement>('size'), '1'); set($<HTMLSelectElement>('preset'), '2')
     mb.view.unframe(); (mb.view as unknown as { goal: null }).goal = null
@@ -720,6 +730,29 @@ describe('figuras de los soldados', () => {
     }
   })
 
+  it('R94 vestidos, solo lleva casco quien lleva armadura, y peto quien la lleva pesada, según la época', () => {
+    // Metal o casco de campaña: grises claros sin tono, latón, caqui u oliva en la cabeza.
+    const steel = (c: unknown) => Array.isArray(c) && Math.max(...c) - Math.min(...c) < 0.1 && Math.min(...c) > 0.25 && Math.max(...c) < 0.6
+    for (const w of ['garrote', 'espada', 'pica', 'arco', 'rifle', 'metralleta']) {
+      const [bare, light, heavy] = [0, 1, 2].map(a => Array.from({ length: 200 }, (_, k) => dress(w, k, a)))
+      const looks = (l: typeof bare) => new Set(l.map(o => JSON.stringify(o.head.slice(0, o.bold))))
+      const none = looks(bare), some = looks(light)
+      expect([...some].every(h => !none.has(h)), `${w}: el casco solo lo lleva quien tiene armadura`).toBe(true)
+      if (['garrote', 'espada', 'pica', 'arco'].includes(w)) {
+        expect(bare.every(o => !o.head.slice(0, o.bold).some(p => steel(p[7]) && p[3] > 0.45)), w).toBe(true)
+        expect(light.every(o => o.head.some(p => steel(p[7]))), w).toBe(true)
+      }
+      expect(heavy[0].body.length, w).toBeGreaterThan(bare[0].body.length + 2)
+      expect(JSON.stringify(heavy[0].body), w).not.toBe(JSON.stringify(light[0].body))
+    }
+  })
+  it('R94 con cualquier detalle, y de lejos, se distingue quién lleva armadura y cuál', () => {
+    for (const look of ['bar', 'figure', 'plain'] as Look[]) for (const near of [true, false]) {
+      const n = (['none', 'light', 'heavy'] as const).map(armor => { const s = pair('garrote', { armor }); return JSON.stringify([...draw(s, near, look).limbsColor]) })
+      expect(new Set(n).size, `${look} ${near}`).toBe(3)
+    }
+  })
+
   it('R68 quien saca el cuchillo no se cambia de ropa, aunque se vista a media batalla', () => {
     const before = draw(pair('arco'), false, 'plain'), s = pair('arco')
     s.weapon.fill(WEAPONS.findIndex(w => w.id === 'cuchillo'))
@@ -730,10 +763,11 @@ describe('figuras de los soldados', () => {
 
   it('R39 R68 ningún soldado vestido pasa de las piezas previstas', () => {
     const face = Math.max(...Object.values(FACES).map(f => 4 + (f.stare ? 2 : 0) + (f.open ? 1 + (f.teeth ? 1 : 0) + (f.curve ? 2 : 0) : 2)))
-    for (const w of WEAPONS) for (let k = 0; k < 2000; k++) {
-      const o = dress(w.id, k)
+    for (const w of WEAPONS) for (const armor of [0, 1, 2]) for (let k = 0; k < 2000; k++) {
+      const o = dress(w.id, k, armor)
       // Piernas con pie, cabeza y brazos con mano; aparte, prendas, cara y carcaj.
-      expect(6 + 1 + 4 + o.head.length + o.body.length + face + (w.id === 'arco' ? 1 : 0)).toBeLessThanOrEqual(DRESSED)
+      // Los oficiales suman penacho y capa; los estandartes, paño y franja.
+      expect(2 + 6 + 1 + 4 + o.head.length + o.body.length + face + (w.id === 'arco' ? 1 : 0)).toBeLessThanOrEqual(DRESSED)
     }
   })
 

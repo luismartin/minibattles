@@ -2,8 +2,9 @@
  * Simulación de la batalla. No depende de Three.js ni del DOM: recibe una
  * configuración, avanza a paso fijo y expone arrays que cualquier motor puede dibujar.
  */
+import { ARMOR } from './armor'
 import { BOARD, CELL, COLS, HALF_X, HALF_Z, ROWS } from './board'
-import { canLead, formation, gapOf, isTight, leaders, type Squad } from './formation'
+import { armorOf, canLead, formation, gapOf, isTight, leaders, type Squad } from './formation'
 import { MOUNTS, type Beast } from './mounts'
 import { cross, FLAT, inside, LOOKAHEAD, rayHit, settle, Terrain, tIn, type Prop, topAt } from './terrain'
 import { KNIFE, WEAPONS, weaponIndex, type Weapon } from './weapons'
@@ -209,6 +210,8 @@ export class Sim {
   private readonly bnext: Int32Array
   /** Oficial (1), portaestandarte (2) o soldado raso (0); y cuánto lo sostienen los que ve: 0,5 por un oficial y otro tanto por un estandarte. */
   readonly rank: Uint8Array; readonly led: Float32Array
+  /** Armadura de cada uno, como posición en `ARMOR`. */
+  readonly armor: Uint8Array
   /** Hasta qué punto lo tiene agachado el fuego enemigo, le dé o no: de 0 a 1. */
   readonly pinned: Float32Array
   /** Los que mandan, y si seguían en su puesto la última vez que se miró. */
@@ -239,7 +242,7 @@ export class Sim {
     this.spotter = new Int32Array(n).fill(-1); this.shifts = new Uint8Array(n); this.wary = f()
     this.mate = new Int32Array(n).fill(-1); this.second = new Int32Array(n).fill(-1); this.crowd = new Uint8Array(n)
     this.guard = f().fill(1); this.beat = f(); this.idle = f(); this.bout = new Uint8Array(n); this.open = new Uint8Array(n); this.queue = new Uint8Array(n); this.shield = new Uint8Array(n)
-    this.fatigue = f(); this.dread = f(); this.rank = new Uint8Array(n); this.led = f(); this.pinned = f()
+    this.fatigue = f(); this.dread = f(); this.rank = new Uint8Array(n); this.led = f(); this.pinned = f(); this.armor = new Uint8Array(n)
     this.quarry = new Int32Array(n).fill(-1)
     this.errand = new Int32Array(n).fill(-1); this.waited = new Float32Array(n)
     this.tight = new Uint8Array(n); this.veer = new Int8Array(n)
@@ -271,7 +274,7 @@ export class Sim {
         }
         this.y[i] = this.py[i] = ground + this.seat[i]
         this.squad[i] = k; this.team[i] = q.team; this.weapon[i] = w; this.shield[i] = q.shield && WEAPONS[w].oneHand ? 1 : 0; this.ammo[i] = WEAPONS[w].ammo
-        this.tight[i] = isTight(q) ? 1 : 0
+        this.tight[i] = isTight(q) ? 1 : 0; this.armor[i] = armorOf(q)
         if (WEAPONS[w].engine) this.gunners.push({ i, weapon: w })
         this.brave[i] = 0.4 + this.rnd() * 1.2
         this.cool[i] = this.rnd() * this.pause(WEAPONS[w])
@@ -469,8 +472,8 @@ export class Sim {
     else if (v > RUN) k = TIRE.run * (v / 4)
     // Huir agota aunque no se corra mucho: si no, sus perseguidores se cansarían antes y no los alcanzarían nunca.
     else if (this.state[i] === St.Flee && v > 1) k = TIRE.run
-    // Unos aguantan más que otros.
-    if (k > 0) k *= 0.8 + ((i * 37) % 100) / 250
+    // Unos aguantan más que otros, y la armadura pesa.
+    if (k > 0) k *= ARMOR[this.armor[i]].tire * (0.8 + ((i * 37) % 100) / 250)
     this.fatigue[i] = Math.max(0, Math.min(1, this.fatigue[i] + k * DT))
   }
 
@@ -809,6 +812,7 @@ export class Sim {
     }
     if (speed > 0) {
       if (speed > 1) speed *= 1 - SPENT.speed * this.fatigue[i] // el cansado se arrastra
+      if (speed > 1) speed *= 1 - (1 - ARMOR[this.armor[i]].speed) * (this.mount[i] ? 0.5 : 1)
       speed *= 1 - CROUCH.slow * this.crouch(i)
       const land = this.terrain, formed = this.state[i] === St.Fight && !this.loose[this.squad[i]]
       if (land.roads.length) {
@@ -1259,7 +1263,7 @@ export class Sim {
     this.scare(t, ANGLE.fear[side])
     if (this.guard[t] > 0) return
     this.guard[t] = 0.4
-    this.hurt(t, w.damage * 1.6 * ANGLE.harm[side], w.lethal * 2, nx, nz)
+    this.hurt(t, w.damage * 1.6 * ANGLE.harm[side], w.lethal * 2, nx, nz, undefined, w.pierce)
   }
 
   /** Un duelo: los dos guardan la distancia, giran despacio y cruzan armas hasta que uno cede. */
@@ -1313,7 +1317,7 @@ export class Sim {
     // Desde la silla se golpea de arriba abajo; desde el suelo, a un blanco alto que se mueve.
     const foot = !this.mount[t], saddle = this.mount[i] && foot && this.blade(t).antiMount <= 1 ? 1.35 : !this.mount[i] && !foot && w.antiMount <= 1 ? 0.65 : 1
     if (surprise || this.rnd() < w.hit * high * saddle * (side ? 1.25 : 1) * (1 - SPENT.fight * this.fatigue[i]) || this.state[t] >= St.Wounded)
-      this.hurt(t, w.damage * (this.mount[t] ? w.antiMount : 1) * (surprise ? ANGLE.harm[2] : ANGLE.harm[side]) * (saddle > 1 ? 1.25 : 1), w.lethal, nx, nz)
+      this.hurt(t, w.damage * (this.mount[t] ? w.antiMount : 1) * (surprise ? ANGLE.harm[2] : ANGLE.harm[side]) * (saddle > 1 ? 1.25 : 1), w.lethal, nx, nz, undefined, w.pierce)
   }
 
   private sees(i: number, t: number): boolean {
@@ -1359,7 +1363,7 @@ export class Sim {
         end = along; hit = j; low = h < 0
       })
     }
-    if (hit >= 0 && (low || !this.blocks(hit, w.block, ux, uz))) this.hurt(hit, w.damage, w.lethal, ux, uz, low ? 'beast' : 'rider')
+    if (hit >= 0 && (low || !this.blocks(hit, w.block, ux, uz))) this.hurt(hit, w.damage, w.lethal, ux, uz, low ? 'beast' : 'rider', w.pierce)
     this.tracers.push({ x: ox + ux, y: oy, z: oz + uz, tx: ox + ux * end, ty: oy + slope * end, tz: oz + uz * end })
   }
 
@@ -1406,13 +1410,15 @@ export class Sim {
 
   // ---------------------------------------------------------------- daño
 
-  /** `part`: a qué da el golpe si va montado; sin indicar, se reparte al azar. */
-  private hurt(i: number, damage: number, lethal: number, dx: number, dz: number, part?: 'beast' | 'rider') {
+  /** `part`: a qué da el golpe si va montado; sin indicar, se reparte al azar. `pierce`: cuánto atraviesa la armadura; ni las caídas ni el fuego la notan. */
+  private hurt(i: number, damage: number, lethal: number, dx: number, dz: number, part?: 'beast' | 'rider', pierce = 1) {
     const s = this.state[i], b = this.mount[i]
     if (s >= St.Dead) return
     this.loose[this.squad[i]] = 1
     if (b && part !== 'rider' && (part || this.rnd() < b.kind.cover)) { this.hurtBeast(b, damage * (0.5 + this.rnd())); return }
     if (s === St.Dying) { this.state[i] = St.Dead; return } // rematado
+    const through = 1 - ARMOR[this.armor[i]].stop * (1 - pierce)
+    damage *= through; lethal *= through
     // Cae hacia donde lo empuja el golpe.
     this.fall[i] = Math.sin(this.heading[i]) * dx + Math.cos(this.heading[i]) * dz >= 0 ? 1 : -1
     this.hp[i] -= damage * (0.5 + this.rnd())
@@ -1543,7 +1549,7 @@ export class Sim {
       if (!big && this.blocks(j, 0.35, fx, fz)) { this.vx[b.rider] *= 0.8; this.vz[b.rider] *= 0.8; this.lunge[j] = 1; continue }
       const side = this.state[j] === St.Fight && !this.mount[j] ? this.angle(j, fx, fz) : 0
       this.scare(j, ANGLE.fear[side])
-      this.hurt(j, b.kind.trample * ANGLE.harm[side] * (big ? 1 : v / b.kind.charge), big ? 0.15 : 0.06, fx, fz)
+      this.hurt(j, b.kind.trample * ANGLE.harm[side] * (big ? 1 : v / b.kind.charge), big ? 0.15 : 0.06, fx, fz, undefined, 0.5)
       if (big) {
         if (this.mount[j] || this.rnd() < 0.4) continue
         this.air[j] = 1; this.vy[j] = 2.5 + this.rnd() * 3
@@ -1580,9 +1586,9 @@ export class Sim {
       const b = this.mount[i]
       if (b) {
         this.hurtBeast(b, w.damage * f)
-        this.hurt(i, w.damage * f * 0.5, 0, dx / h, dz / h, 'rider')
+        this.hurt(i, w.damage * f * 0.5, 0, dx / h, dz / h, 'rider', w.pierce)
         if (this.mount[i]) continue // el animal aguanta la sacudida
-      } else this.hurt(i, w.damage * f, 0, dx / h, dz / h)
+      } else this.hurt(i, w.damage * f, 0, dx / h, dz / h, undefined, w.pierce)
       if (!w.power) continue // la vasija de fuego se rompe, no revienta
       const p = w.power * (0.25 + 0.75 * f) * (0.7 + this.rnd() * 0.5) * (dead ? 0.6 : 1)
       this.vx[i] = (dx / h) * p * 0.65; this.vz[i] = (dz / h) * p * 0.65; this.vy[i] = p * 0.75
@@ -1822,7 +1828,7 @@ export class Sim {
             const v = Math.hypot(this.svx[k], this.svz[k]) || 1
             // Una flecha de lejos llega sin fuerza.
             const bite = w.id === 'arco' ? 1 - 0.5 * Math.min(1, (v * this.sage[k]) / w.range) : 1
-            if (y < this.y[hit] || !this.blocks(hit, w.block, this.svx[k] / v, this.svz[k] / v)) this.hurt(hit, w.damage * bite, w.lethal * bite, this.svx[k] / v, this.svz[k] / v, y < this.y[hit] ? 'beast' : 'rider')
+            if (y < this.y[hit] || !this.blocks(hit, w.block, this.svx[k] / v, this.svz[k] / v)) this.hurt(hit, w.damage * bite, w.lethal * bite, this.svx[k] / v, this.svz[k] / v, y < this.y[hit] ? 'beast' : 'rider', w.pierce)
           } else this.stuck.push({ x, y: ground ? soil : y, z, vx: this.svx[k], vy: this.svy[k], vz: this.svz[k], weapon: this.sweapon[k] })
         } else if (y < -60) gone = true
       }
@@ -1860,7 +1866,7 @@ export class Sim {
         if (this.team[j] === this.steam[k] && (!this.cfg.friendlyFire || this.sage[k] < 0.35)) return
         if (y - r > this.y[j] + 1.85 || y + r < this.y[j] - this.seat[j] || Math.hypot(this.x[j] - x, this.z[j] - z) > w.solid + this.bulk[j]) return
         this.slast[k] = j
-        this.hurt(j, w.damage * force, w.lethal * force, ux, uz, y < this.y[j] ? 'beast' : 'rider')
+        this.hurt(j, w.damage * force, w.lethal * force, ux, uz, y < this.y[j] ? 'beast' : 'rider', w.pierce)
         const heavy = this.mount[j] ? 0.6 : 0.88
         this.svx[k] *= heavy; this.svz[k] *= heavy
         if (this.mount[j]) return

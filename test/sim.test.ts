@@ -1134,6 +1134,62 @@ describe('moral por contagio', () => {
   }, 30000)
 })
 
+describe('armaduras', () => {
+  type Inner = { hurt(i: number, damage: number, lethal: number, dx: number, dz: number, part?: 'beast' | 'rider', pierce?: number): void }
+  const KINDS = ['none', 'light', 'heavy'] as const
+  /** Uno de cada bando, y el segundo con esa armadura. */
+  const pair = (armor: typeof KINDS[number], weapon = 'espada', extra: Partial<Squad> = {}, seed = 1) => new Sim({ squads: [squad(0, weapon, 1), { ...squad(1, 'espada', 1), armor, ...extra }], friendlyFire: true, fleeRatio: 9, seed })
+  /** Vida que quita de media un golpe de 40. */
+  const harm = (armor: typeof KINDS[number], pierce: number) => {
+    const s = pair(armor), u = s as unknown as Inner
+    let sum = 0
+    for (let k = 0; k < 400; k++) { s.hp[1] = 1000; u.hurt(1, 40, 0, 1, 0, undefined, pierce); sum += 1000 - s.hp[1] }
+    return sum / 400
+  }
+  it('R91 protege más la pesada que la ligera, y menos cuanto más la atraviesa el arma', () => {
+    const [bare, light, heavy] = KINDS.map(a => harm(a, 0))
+    expect(light).toBeLessThan(bare * 0.88); expect(heavy).toBeLessThan(light * 0.85)
+    expect(harm('heavy', 0.9)).toBeGreaterThan(bare * 0.9)
+    const pierce = (id: string) => WEAPONS.find(w => w.id === id)!.pierce
+    for (const id of ['espada', 'arco', 'pica']) for (const gun of ['rifle', 'metralleta', 'canon-bala']) expect(pierce(id), `${id} y ${gun}`).toBeLessThan(pierce(gun))
+  })
+  it('R91 cuenta con cada clase de arma: en duelo, a flechazos, a tiros, con bombas y con balas de cañón', () => {
+    for (const weapon of ['espada', 'arco', 'metralleta', 'granada', 'canon-bala']) {
+      const got = new Set<number>(), s = pair('heavy', weapon, { count: weapon === 'espada' ? 1 : 40 }), u = s as unknown as Inner, hurt = u.hurt.bind(s)
+      u.hurt = (...a) => { if (s.team[a[0]] === 1 && a[1] && a[6] !== undefined) got.add(a[6]); hurt(...a) }
+      if (weapon === 'espada') { s.x[0] = -1; s.z[0] = 0; s.x[1] = 0.5; s.z[1] = 0 } else for (let i = 1; i < s.n; i++) { s.x[i] = 8 + (i % 5); s.z[i] = i - 20 }
+      s.x[0] = weapon === 'espada' ? -1 : -10; s.z[0] = 0
+      run(s, 25, () => { if (s.state[0] !== St.Fight) { s.state[0] = St.Fight; s.mate[0] = -1 } s.hp[0] = 100; if (weapon === 'espada') s.guard[0] = 1 })
+      expect([...got], weapon).toContain(WEAPONS.find(w => w.id === weapon)!.pierce)
+    }
+  })
+  it('R91 no protege de las caídas ni del fuego, ni al caballo', () => {
+    const s = pair('heavy', 'espada', { mount: 'horse' }), b = s.beasts[0], u = s as unknown as Inner
+    const before = b.hp; u.hurt(1, 40, 0, 1, 0, 'beast', 0)
+    expect(before - b.hp).toBeGreaterThanOrEqual(20)
+    const t = pair('heavy'); t.hp[1] = 1000; (t as unknown as Inner).hurt(1, 40, 0, 0, 0)
+    expect(1000 - t.hp[1]).toBeGreaterThanOrEqual(20)
+  })
+  it('R92 pesa: se anda más despacio y se cansa uno antes, más con la pesada', () => {
+    const [bare, light, heavy] = KINDS.map(a => {
+      const s = pair(a), from = s.x[1]
+      s.x[0] = -50
+      for (let t = 0; t < 5; t += DT) { s.fatigue[1] = 0; s.step() }
+      const gone = from - s.x[1]
+      s.mate[0] = 1; s.mate[1] = 0; s.fatigue[1] = 0
+      for (let k = 0; k < 60; k++) (s as unknown as { tire(i: number): void }).tire(1)
+      return { gone, tired: s.fatigue[1] }
+    })
+    expect(light.gone).toBeLessThan(bare.gone * 0.98); expect(heavy.gone).toBeLessThan(light.gone * 0.93)
+    expect(light.tired).toBeGreaterThan(bare.tired * 1.1); expect(heavy.tired).toBeGreaterThan(light.tired * 1.2)
+  })
+  it('R91 R92 la pesada gana a igual número, pero no compensa la mitad más de enemigos; y los artilleros no la llevan', () => {
+    const wins = (foes: number) => { let k = 0; for (let seed = 1; seed <= 10; seed++) if (run(new Sim({ squads: [{ ...squad(0, 'espada', 80, 8), armor: 'heavy' }, squad(1, 'espada', foes, 8)], friendlyFire: true, fleeRatio: 2, seed }), 300).winner === 0) k++; return k }
+    expect(wins(80)).toBeGreaterThan(6); expect(wins(120)).toBeLessThan(5)
+    expect(new Sim({ squads: [{ ...squad(0, 'canon', 3), armor: 'heavy' }, squad(1, 'espada', 3)], friendlyFire: true, fleeRatio: 2 }).armor.some(Boolean)).toBe(false)
+  }, 30000)
+})
+
 describe('fuego de supresión', () => {
   type Inner = { shoot(i: number, t: number, w: object, d: number): void; explode(x: number, y: number, z: number, w: object, team: number): void; daunt(i: number, a: number): void }
   const arm = (id: string) => WEAPONS.find(w => w.id === id)!
@@ -1151,11 +1207,12 @@ describe('fuego de supresión', () => {
     const s = range('metralleta', [1.2, 0]); s.x[2] = 45; (s as unknown as { buildGrid(): void }).buildGrid()
     ;(s as unknown as Inner).shoot(0, 2, aim, 45) // dispara al de detrás, y pasa rozando al primero
     expect(s.pinned[1]).toBeCloseTo(aim.daunt); expect(s.hp[1]).toBe(100)
-    const far = range('metralleta', [6, 0]), v = far as unknown as Inner
-    v.shoot(0, 2, aim, 30)
+    const far = range('metralleta', [3, 0]), v = far as unknown as Inner
+    far.x[2] = 45; (far as unknown as { buildGrid(): void }).buildGrid()
+    v.shoot(0, 2, aim, 45)
     expect(far.pinned[1]).toBe(0)
-    const own = range('metralleta', [1.2, 0]); own.team[1] = 0
-    ;(own as unknown as { buildGrid(): void }).buildGrid(); (own as unknown as Inner).shoot(0, 2, aim, 30)
+    const own = range('metralleta', [1.2, 0]); own.team[1] = 0; own.x[2] = 45
+    ;(own as unknown as { buildGrid(): void }).buildGrid(); (own as unknown as Inner).shoot(0, 2, aim, 45)
     expect(own.pinned[1]).toBe(0)
   })
   it('R89 una explosión agacha más allá de lo que hiere, y una bala de cañón, a los que pasa rozando', () => {

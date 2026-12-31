@@ -1,13 +1,16 @@
 import { BOARD, HALF_X, HALF_Z } from './board'
+import { ARMOR, type ArmorId } from './armor'
 import { mountInfo, type MountId } from './mounts'
 import { WEAPONS } from './weapons'
 
 export interface Rect { x0: number; z0: number; x1: number; z1: number }
-export interface Squad { id: number; team: 0 | 1; weapon: string; count: number; rect: Rect; mount?: MountId; shield?: boolean; /** Formación cerrada; sin indicar, solo los piqueros. */ tight?: boolean; /** Con oficiales y estandartes. */ lead?: boolean }
+export interface Squad { id: number; team: 0 | 1; weapon: string; count: number; rect: Rect; mount?: MountId; shield?: boolean; /** Formación cerrada; sin indicar, solo los piqueros. */ tight?: boolean; /** Con oficiales y estandartes. */ lead?: boolean; armor?: ArmorId }
 /** ¿Lucha en formación cerrada? Solo a pie y cuerpo a cuerpo. */
 export const isTight = (q: Pick<Squad, 'weapon' | 'mount' | 'tight'>) => canTight(q) && (q.tight ?? q.weapon === 'pica')
 export const canTight = (q: Pick<Squad, 'weapon' | 'mount'>) => (!q.mount || q.mount === 'foot') && WEAPONS.some(w => w.id === q.weapon && w.kind === 'melee')
 
+/** La armadura que lleva, como posición en `ARMOR`. Los artilleros, ninguna: no cargan con ella y con la pieza. */
+export const armorOf = (q: Pick<Squad, 'weapon' | 'armor'>) => (isEngine(q.weapon) ? 0 : Math.max(0, ARMOR.findIndex(a => a.id === q.armor)))
 /** Los artilleros van cada uno con su pieza: ni oficial ni estandarte. */
 export const canLead = (q: Pick<Squad, 'weapon'>) => !isEngine(q.weapon)
 /** Soldados a cargo de cada oficial, que lleva a su lado un estandarte. Una tropa de menos de `LED` no los tiene. */
