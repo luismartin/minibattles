@@ -25,9 +25,10 @@ const colours = (p: Picture) => {
   return [red, blue]
 }
 
-test('R105 con cualquier clima se distingue a los dos bandos, de lejos y de cerca', async ({ page }) => {
+for (const level of ['figuras', 'detallados'] as const) test(`R105 con cualquier clima se distingue a los dos bandos, de lejos y de cerca, con el detalle «${level}»`, async ({ page }) => {
   test.slow()
   await open(page, { still: true })
+  await detail(page, level)
   for (const zoom of [1, 4]) {
     let clear = [0, 0]
     for (const weather of ['clear', 'rain', 'mud', 'wind', 'fog', 'storm']) {
@@ -173,6 +174,33 @@ test.describe('capturas', () => {
       window.mb.view.look.set(0, 0, 1.5); s.time = 1
     })
     await matches(page, info, 'ropa')
+  })
+
+  test('R115 los detallados, de cerca', async ({ page }, info) => {
+    await open(page, { still: true })
+    await detail(page, 'detallados')
+    const arms: [string, Partial<Troop>][] = [['garrote', {}], ['espada', { shield: true, armor: 'heavy' }], ['pica', { armor: 'light' }], ['arco', {}], ['rifle', {}], ['metralleta', { armor: 'light' }], ['bazooka', {}]]
+    await pose(page, 'Llanura', arms.map(([weapon, extra], k): Troop => ({ team: (k % 2) as 0 | 1, weapon, count: 3, x: 0, z: 0, ...extra })), { zoom: 13 })
+    await put(page, s => {
+      window.mb.view.yaw = -0.3; window.mb.view.pitch = 0.45; window.mb.view.look.set(0, 0.5, 0.6)
+      s.time = 0.4
+      for (let i = 0; i < s.n; i++) {
+        const k = i % 3
+        s.x[i] = s.px[i] = (s.squad[i] - 3) * 1.6; s.z[i] = s.pz[i] = (k - 1) * 2; s.vx[i] = 0; s.vz[i] = k === 1 ? 2.5 : 0
+        s.heading[i] = k ? -0.2 : 2.9; s.cool[i] = 9; s.target[i] = -1 // los de atrás, de espaldas
+      }
+    })
+    await matches(page, info, 'detallados')
+  })
+
+  test('R116 animales y artillería con todo el detalle', async ({ page }, info) => {
+    await open(page, { still: true })
+    await detail(page, 'detallados')
+    await pose(page, 'Aldea', [
+      { team: 0, weapon: 'lanza', count: 3, x: -5, z: -3, wide: 6, mount: 'horse' }, { team: 1, weapon: 'arco', count: 1, x: 3, z: -3, mount: 'elephant' },
+      { team: 0, weapon: 'canon-bala', count: 1, x: -5, z: 5 }, { team: 1, weapon: 'catapulta', count: 1, x: 1, z: 6 }, { team: 0, weapon: 'canon-granada', count: 1, x: 7, z: 5 },
+    ], { zoom: 6 })
+    await matches(page, info, 'detallados-piezas')
   })
 
   test('R69 la cara de cada uno según lo que le pasa', async ({ page }, info) => {

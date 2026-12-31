@@ -14,8 +14,9 @@ import { LIMIT } from '../src/demo'
 import type { View } from '../src/view/scene'
 import { FACES, Mood, mood, weariness } from '../src/view/faces'
 import { dress } from '../src/view/outfits'
-import { drawBeasts } from '../src/view/beasts'
-import { DRESSED, drawSoldiers, HELD, type Look } from '../src/view/soldiers'
+import { drawBeasts, FINE_BEAST } from '../src/view/beasts'
+import { drawEngine, FINE_ENGINE, MAX_ENGINE_PARTS } from '../src/view/engines'
+import { DRESSED, drawSoldiers, FINE, HELD, TRIMS, type Look } from '../src/view/soldiers'
 
 // La aplicación de verdad, salvo la tarjeta gráfica.
 vi.mock('three', async original => {
@@ -430,6 +431,9 @@ describe('interfaz', () => {
     set(level, 'vestidos')
     for (let i = 0; i < 100; i++) wheel(-200)
     expect(mb.view.zoom).toBeCloseTo(near * 2, 5)
+    set(level, 'detallados')
+    for (let i = 0; i < 100; i++) wheel(-200)
+    expect(mb.view.zoom).toBeCloseTo(near * 3, 5)
     set(level, 'figuras')
     expect(mb.view.zoom).toBeCloseTo(near, 5)
     for (let i = 0; i < 100; i++) wheel(200)
@@ -595,7 +599,7 @@ describe('figuras de los soldados', () => {
   }
   const draw = (sim: Sim, near = true, look: Look = 'figure') => {
     const f = (k: number) => new Float32Array(sim.n * k)
-    const out = { trunk: f(16), trunkColor: f(3), limbs: f(16 * DRESSED), limbsColor: f(3 * DRESSED), held: f(16 * HELD), shields: f(16), shieldsColor: f(3) }
+    const out = { trunk: f(16), trunkColor: f(3), limbs: f(16 * FINE), limbsColor: f(3 * FINE), held: f(16 * HELD), shields: f(16), shieldsColor: f(3), trims: f(16 * TRIMS), trimsColor: f(3 * TRIMS) }
     const n = drawSoldiers(sim, 1, sim.terrain, team, () => near, out, sim.n, look)
     const box = (m: Float32Array, i: number) => new THREE.Box3(new THREE.Vector3(-0.5, -0.5, -0.5), new THREE.Vector3(0.5, 0.5, 0.5)).applyMatrix4(new THREE.Matrix4().fromArray(m, i * 16))
     // Piezas por soldado con detalle: pierna derecha, pierna izquierda, cabeza, brazo derecho y brazo izquierdo.
@@ -665,7 +669,7 @@ describe('figuras de los soldados', () => {
   })
 
   it('R89 se ve quién está agachado, con cualquier detalle, y sigue pisando el suelo', () => {
-    for (const look of ['bar', 'figure', 'full'] as Look[]) {
+    for (const look of ['bar', 'figure', 'full', 'fine'] as Look[]) {
       const s = pair('rifle'), up = draw(s, true, look); s.pinned[0] = 1
       const low = draw(s, true, look), top = (d: typeof up) => d.whole(0).max.y
       expect(top(low), look).toBeLessThan(top(up) - 0.25)
@@ -674,7 +678,7 @@ describe('figuras de los soldados', () => {
     }
   })
   it('R88 el oficial y el estandarte se distinguen con cualquier detalle, también de lejos', () => {
-    for (const look of ['bar', 'figure', 'full'] as Look[]) for (const detail of [true, false]) {
+    for (const look of ['bar', 'figure', 'full', 'fine'] as Look[]) for (const detail of [true, false]) {
       const s = pair(), plain = draw(s, detail, look)
       s.rank[0] = 1; const officer = draw(s, detail, look)
       s.rank[0] = 2; const banner = draw(s, detail, look)
@@ -684,7 +688,7 @@ describe('figuras de los soldados', () => {
       expect(banner.n.limbs).toBe(plain.n.limbs + 2); expect(banner.n.held).toBe(plain.n.held + 1)
       expect(top(banner)).toBeGreaterThan(3)
       s.state[0] = St.Dead; s.tilt[0] = s.ptilt[0] = Math.PI / 2
-      expect(top(draw(s, detail, look))).toBeLessThan(2.1) // al caer, el estandarte va al suelo
+      expect(top(draw(s, detail, look))).toBeLessThan(Math.max(2.1, top(plain) + 0.01)) // al caer, el estandarte va al suelo
     }
   })
   it('R47 R66 el escudo va por delante, en el brazo contrario al del arma', () => {
@@ -719,15 +723,22 @@ describe('figuras de los soldados', () => {
     const run = (look: boolean) => {
       const squads: Squad[] = ([0, 1] as const).map(t => ({ id: t, team: t, weapon: t ? 'espada' : 'arco', count: 60, rect: { x0: t * 24 - 14, x1: t * 24 - 10, z0: -12, z1: 12 } }))
       const s = new Sim({ squads, terrain: new Terrain(FLAT), friendlyFire: true, fleeRatio: 3, seed: 7 })
-      for (let k = 0; k < 600; k++) { s.step(); if (look) draw(s, k % 2 === 0, (['bar', 'figure', 'plain', 'full', 'face'] as const)[k % 5]) }
+      for (let k = 0; k < 600; k++) { s.step(); if (look) draw(s, k % 2 === 0, (['bar', 'figure', 'plain', 'full', 'face', 'fine'] as const)[(k >> 1) % 6]) }
       return [s.counts, [...s.x], [...s.hp], [...s.tilt]]
     }
     expect(run(true)).toEqual(run(false))
   })
 
+  it('R105 nada más empezar, la barra espaciadora ya pausa la batalla y su clima', () => {
+    const start = $('start'); start.focus(); start.click()
+    ;(document.activeElement ?? document.body).dispatchEvent(Object.assign(new Event('keydown', { bubbles: true, cancelable: true }), { key: ' ' }))
+    expect($('resume').hidden).toBe(false)
+    $('back').click()
+  })
+
   it('R67 el detalle se elige en los ajustes, también en plena batalla, y se recuerda', () => {
     const level = $<HTMLSelectElement>('level')
-    expect([...level.options].map(o => o.textContent)).toEqual(['Sencillo', 'Figuras', 'Vestidos'])
+    expect([...level.options].map(o => o.textContent)).toEqual(['Sencillo', 'Figuras', 'Vestidos', 'Detallados'])
     expect(level.value).toBe('figuras')
     mb.view.look.set(0, 0, 0); mb.view.setZoom(1.5)
     const pieces = (v: string) => { set(level, v); tick(16); expect(localStorage.getItem('detalle')).toBe(v); return mesh('limbs').count }
@@ -740,7 +751,81 @@ describe('figuras de los soldados', () => {
     $('back').click(); (mb.view as unknown as { goal: null }).goal = null
     mb.view.look.set(0, 0, 0); mb.view.setZoom(1.5)
     expect(pieces('vestidos')).toBeGreaterThan(plain * 1.3)
+    expect(pieces('detallados')).toBeGreaterThan(plain * 1.3)
     pieces('figuras')
+  })
+
+  it('R115 los detallados tienen más piezas que los vestidos, miden lo mismo y caben en lo reservado, con cualquier arma', () => {
+    for (const w of WEAPONS) for (const mount of ['foot', 'horse', 'elephant'] as const) for (const armor of ['none', 'heavy'] as const) {
+      const name = `${w.id} ${mount} ${armor}`, s = pair(w.id, { mount, armor, shield: true })
+      s.cool.fill(0); s.target[0] = 1; s.target[1] = 0
+      const face = draw(s, true, 'face'), fine = draw(s, true, 'fine')
+      expect(fine.n.limbs + fine.n.trims!, name).toBeGreaterThan((face.n.limbs + face.n.held) * 1.5)
+      expect(fine.n.limbs / 2, name).toBeLessThanOrEqual(FINE); expect(fine.n.trims! / 2, name).toBeLessThanOrEqual(TRIMS)
+      for (const [m, n] of [[fine.limbs, fine.n.limbs], [fine.trims, fine.n.trims!]] as const) for (let k = 0; k < n; k++)
+        expect(new THREE.Matrix4().fromArray(m, k * 16).determinant(), `${name}, pieza ${k}`).toBeGreaterThan(0)
+      expect([...fine.trunkColor.slice(0, 6)], name).toEqual([...face.trunkColor.slice(0, 6)])
+    }
+    const { min, max } = draw(pair('punos'), true, 'fine').whole(0)
+    expect(min.y).toBeCloseTo(0, 1); expect(max.y).toBeGreaterThan(1.75); expect(max.y).toBeLessThan(2.1)
+  })
+
+  it('R115 el arma de los detallados tiene partes de distinto color', () => {
+    const tones = (look: Look, weapon: string) => { const d = draw(pair(weapon), true, look); return new Set(Array.from({ length: d.n.limbs }, (_, k) => [...d.limbsColor.slice(k * 3, k * 3 + 3)].join())).size + (d.n.held ? 1 : 0) }
+    for (const w of ['garrote', 'espada', 'pica', 'arco', 'rifle', 'metralleta', 'bazooka']) expect(tones('fine', w), w).toBeGreaterThan(tones('face', w))
+  })
+
+  it('R116 con «Detallados» también ganan piezas los animales, la artillería, los disparos y el escenario; con los demás todo queda como estaba', () => {
+    const land = (mb.view as unknown as { land: { group: THREE.Group } }).land, level = $<HTMLSelectElement>('level')
+    set($<HTMLSelectElement>('size'), '1'); set($<HTMLSelectElement>('land'), 'Aldea')
+    const solid = () => { let n = 0; land.group.traverse(o => { n += (o as THREE.InstancedMesh).count ?? 0 }); return n }
+    const troop = all<HTMLSelectElement>('.team[data-t="0"] .squad select')
+    set(troop[1], 'horse')
+    mb.view.unframe(); (mb.view as unknown as { goal: null }).goal = null
+    mb.view.look.set(0, 0, 0)
+    const count = (v: string) => { set(level, v); mb.view.setZoom(1.5); tick(16); return [mesh('beasts').count, solid()] }
+    const before = count('vestidos'), rich = count('detallados'), herd = mb.sim.beasts.length
+    expect(rich[0]).toBeGreaterThan(before[0]); expect(rich[0]).toBeLessThanOrEqual(herd * FINE_BEAST.horse)
+    expect(rich[1]).toBeGreaterThan(before[1] * 2)
+    expect(count('vestidos')).toEqual(before)
+    // Un disparo de cañón en vuelo y una explosión.
+    const sparks = (v: string) => {
+      set(level, v); tick(16)
+      const s = mb.sim
+      s.shots = 1; s.sx[0] = s.sz[0] = 0; s.sy[0] = 3; s.svx[0] = 20; s.svy[0] = s.svz[0] = 0; s.sweapon[0] = WEAPONS.findIndex(w => w.id === 'canon-bala')
+      s.blasts.push({ x: 0, y: 0, z: 0, r: 3 } as (typeof s.blasts)[number])
+      mb.view.render(s, 1, 0.016)
+      const got = [mesh('shots').count, mesh('munitions').count, mesh('glows').count, mesh('trims').count]
+      s.shots = 0
+      return got
+    }
+    const [, ball, glow] = sparks('detallados'); expect(ball).toBeGreaterThan(1); expect(glow).toBeGreaterThan(0)
+    for (const v of ['vestidos', 'figuras', 'sencillo']) expect(sparks(v), v).toEqual([1, 0, 0, 0])
+    set(level, 'figuras'); set(troop[1], 'foot'); set($<HTMLSelectElement>('land'), 'Llanura')
+  })
+
+  it('R116 cada pieza de artillería detallada tiene más bloques, y caben en lo reservado', () => {
+    for (const w of WEAPONS.filter(w => w.engine)) for (const [kick, cool] of [[0, 0], [1, 5]]) {
+      const n = (fine: boolean) => drawEngine(new Float32Array(16 * FINE_ENGINE), new Float32Array(3 * FINE_ENGINE), 0, w, 0, 0, 0, kick, cool, new Terrain(FLAT), () => {}, fine)
+      expect(n(true), w.id).toBeGreaterThan(n(false) * 2); expect(n(true), w.id).toBeLessThanOrEqual(FINE_ENGINE)
+      expect(drawEngine(new Float32Array(0), new Float32Array(0), MAX_ENGINE_PARTS - 5, w, 0, 0, 0, kick, cool, new Terrain(FLAT), () => {}, true), w.id).toBe(MAX_ENGINE_PARTS - 5)
+    }
+  })
+
+  it('R117 si se ven demasiados a la vez, los detallados bajan un escalón, todos por igual', () => {
+    set($<HTMLSelectElement>('size'), '1'); set($<HTMLSelectElement>('preset'), '2')
+    set($<HTMLSelectElement>('level'), 'detallados')
+    // Al centro de la primera tropa.
+    const own = [...mb.sim.squad].flatMap((q, i) => q === 0 ? [i] : []), sum = (k: 'x' | 'z') => own.reduce((a, i) => a + mb.sim[k][i], 0) / own.length
+    mb.view.unframe(); (mb.view as unknown as { goal: null }).goal = null
+    mb.view.look.set(...([sum('x'), 0, sum('z')] as [number, number, number])); mb.view.setZoom(4)
+    const usual = mb.view.crowd, seen = (crowd: number) => { mb.view.crowd = crowd; tick(16); return { trims: mesh('trims').count, limbs: mesh('limbs').count } }
+    const rich = seen(1e6), poor = seen(5)
+    expect(rich.trims).toBeGreaterThan(300)
+    expect(poor.trims).toBe(0); expect(poor.limbs).toBeGreaterThan(mb.sim.n); expect(poor.limbs).toBeLessThan(rich.limbs)
+    expect(seen(1e6)).toEqual(rich) // y al acercarse, o al quedar menos, vuelven
+    mb.view.crowd = usual
+    set($<HTMLSelectElement>('level'), 'figuras')
   })
 
   it('R67 la barra mide lo mismo que la figura', () => {

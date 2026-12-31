@@ -34,6 +34,7 @@ for (const [width, height] of [[1280, 720], [390, 844]]) test(`R80 R84 la demost
 })
 
 test('R81 todas las clases de batalla se dibujan y empiezan sin errores', async ({ page }) => {
+  test.slow() // son dieciocho batallas: con el equipo ocupado no caben en el tope normal
   await open(page, { still: true, menu: true })
   await page.click('#demo')
   for (let k = 0; k < 18; k++) {

@@ -218,6 +218,8 @@ function setMode(m: typeof mode) {
   document.body.dataset.mode = m
   $('result').hidden = true
   setPaused(false); openBar(false); openSettings(false)
+  // El botón que se acaba de pulsar ya no se ve: si conserva el foco, se queda con la barra espaciadora y no se puede pausar.
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
 }
 /** En batalla, todas las opciones están recogidas en este menú. */
 function openBar(on: boolean) {
@@ -315,7 +317,7 @@ function endDemo() {
 
 // ---------------------------------------------------------------- ajustes
 
-const LEVELS: Record<Level, string> = { sencillo: 'Sencillo', figuras: 'Figuras', vestidos: 'Vestidos' }
+const LEVELS: Record<Level, string> = { sencillo: 'Sencillo', figuras: 'Figuras', vestidos: 'Vestidos', detallados: 'Detallados' }
 const level = $<HTMLSelectElement>('level'), ff = $<HTMLInputElement>('ff'), flee = $<HTMLInputElement>('flee'), escape = $<HTMLInputElement>('escape')
 level.append(...Object.entries(LEVELS).map(([value, textContent]) => el('option', { value, textContent })))
 const recall = (key: string) => { try { return localStorage.getItem(key) } catch { return null /* navegación privada */ } }
@@ -461,6 +463,8 @@ function frame(now: number) {
   requestAnimationFrame(frame)
 }
 
+// Y también dibujan a menos a la vez con todo el detalle.
+if (crowd() < 1100) view.crowd = 200
 setBoard(scale)
 loadPreset(0)
 showLand()

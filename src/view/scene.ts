@@ -6,11 +6,12 @@ import { FLAT, Terrain, type Point } from '../sim/terrain'
 import { WEAPONS } from '../sim/weapons'
 import { WEATHER, type Weather, type WeatherId } from '../sim/weather'
 import { drawBeasts, MAX_PARTS } from './beasts'
-import { drawEngine, MAX_ENGINE_PARTS } from './engines'
+import { FLYING, type Bit } from './arsenal'
+import { drawEngine, FINE_ENGINE, MAX_ENGINE_PARTS } from './engines'
 import { Land } from './land'
 import type { Mood } from './faces'
 import { Sky } from './sky'
-import { drawSoldiers, DRESSED, HELD, type Level } from './soldiers'
+import { drawSoldiers, DRESSED, HELD, TRIMS, type Level, type Look } from './soldiers'
 
 const MAX_UNITS = 4000
 const MAX_STUCK = 1500
@@ -18,6 +19,8 @@ const MAX_BITS = 2400
 const MAX_TRACERS = 600
 const MAX_BLASTS = 48
 const MAX_FLAMES = 1600
+/** Con el detalle más alto: lenguas y pavesas, chispas y fogonazos, piezas de proyectiles y chispas en vuelo. */
+const FINE_FLAMES = 4800, MAX_GLOWS = 2600, MAX_MUNITIONS = 16000, MAX_SPARKS = 700
 const EDGE_POINTS = 40
 /** Luz del sol y del cielo con cada clima: sin sol, las sombras se borran, pero no se oscurece tanto como para confundir los bandos. */
 const LIGHT: Record<WeatherId, [sun: number, sky: number]> = { clear: [2.45, 1.15], rain: [1.1, 2.2], mud: [2.1, 1.3], wind: [2.45, 1.15], fog: [0.8, 2.3], storm: [0.75, 2.2] }
@@ -29,6 +32,10 @@ const DETAIL = 8
 const CLOSE = 22
 /** Y las caras. */
 const FACE = 36
+/** Con el detalle más alto se distinguen antes las prendas, y desde aquí se dibuja todo. */
+const FINEST = 15
+/** Soldados con todo el detalle a la vez, para que siga yendo fluido; si se ven más, todos bajan un escalón. */
+const CROWD = 1200
 
 /** Escribe una caja girada (guiñada + cabeceo) en el buffer de instancias. */
 function put(a: Float32Array, i: number, x: number, y: number, z: number, yaw: number, pitch: number, w: number, h: number, l: number) {
@@ -46,6 +53,16 @@ export class View {
   private readonly beasts; private readonly bodies; private readonly limbs; private readonly arms; private readonly shields; private readonly shots
   private readonly stuck; private readonly bits; private readonly tracers; private readonly blasts
   private readonly engines; private readonly flames
+  private readonly trims; private readonly munitions; private readonly lodged; private readonly glows
+  /** Dónde está clavado cada proyectil: posición, guiñada, cabeceo y arma. */
+  private readonly lodgedAt = new Float32Array(MAX_STUCK * 6)
+  private lodgedDirty = true
+  /** Chispas en vuelo. */
+  private readonly spark = Array.from({ length: MAX_SPARKS }, () => ({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, s: 0, life: 0 }))
+  private sparkAt = 0
+  private glowN = 0
+  /** ¿Corre el tiempo en este fotograma? */
+  private moving = false
   /** Tiempo de dibujo: agita las llamas. */
   private clock = 0
   private readonly outline: THREE.LineLoop
@@ -70,6 +87,8 @@ export class View {
   yaw = Math.PI / 4
   /** Detalle con que se dibujan los soldados. */
   level: Level = 'figuras'
+  /** Soldados con todo el detalle que aguanta el equipo a la vez. */
+  crowd = CROWD
   /** Caras impuestas, para enseñarlas todas; si no, salen de lo que le pasa a cada uno. */
   moods: ((i: number) => Mood) | null = null
   pitch = Math.atan(1 / Math.SQRT2)
@@ -120,12 +139,21 @@ export class View {
     this.beasts.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTS * 3), 3)
     this.engines = make(box, new THREE.MeshLambertMaterial(), MAX_ENGINE_PARTS, true)
     this.engines.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_ENGINE_PARTS * 3), 3)
-    this.flames = make(box, new THREE.MeshBasicMaterial(), MAX_FLAMES, false)
-    this.flames.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_FLAMES * 3), 3)
+    this.flames = make(box, new THREE.MeshBasicMaterial(), FINE_FLAMES, false)
+    this.flames.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(FINE_FLAMES * 3), 3)
     this.shots = make(box, dark(), 8000, true)
     this.stuck = make(box, dark(), MAX_STUCK, false)
-    this.bits = make(box, new THREE.MeshLambertMaterial(), MAX_BITS, true)
-    this.bits.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_BITS * 3), 3)
+    const tinted = (mat: THREE.Material, n: number, shadow: boolean) => {
+      const m = make(box, mat, n, shadow)
+      m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3)
+      return m
+    }
+    this.trims = tinted(new THREE.MeshLambertMaterial(), CROWD * TRIMS, false)
+    this.trims.receiveShadow = true
+    this.munitions = tinted(new THREE.MeshLambertMaterial(), MAX_MUNITIONS, true)
+    this.lodged = tinted(new THREE.MeshLambertMaterial(), MAX_STUCK * 5, false)
+    this.glows = tinted(new THREE.MeshBasicMaterial(), MAX_GLOWS, false)
+    this.bits = tinted(new THREE.MeshLambertMaterial(), MAX_BITS * 3, true)
     this.tracers = make(box, new THREE.MeshBasicMaterial({ color: 0xffa51f, transparent: true, opacity: 0.8 }), MAX_TRACERS, false)
     this.blasts = make(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshLambertMaterial({ flatShading: true, emissive: 0x7a2c00 }), MAX_BLASTS, false)
     this.blasts.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_BLASTS * 3), 3)
@@ -181,7 +209,37 @@ export class View {
     this.setZoom(this.zoom)
   }
 
+  /** ¿Se dibuja todo con el detalle más alto? */
+  private get fine() { return this.level === 'detallados' }
+
+  /** Dibuja un proyectil pieza a pieza. */
+  private assemble(mesh: THREE.InstancedMesh, n: number, bits: readonly Bit[], x: number, y: number, z: number, yaw: number, pitch: number) {
+    const m = mesh.instanceMatrix.array as Float32Array, col = mesh.instanceColor!.array as Float32Array
+    const a = Math.sin(yaw), c = Math.cos(yaw), s = Math.sin(pitch), d = Math.cos(pitch)
+    for (const [px, py, pz, w, h, l, p, tone] of bits) {
+      col.set(tone as readonly number[], n * 3)
+      put(m, n++, x + c * px + s * a * py + d * a * pz, y + d * py - s * pz, z - a * px + s * c * py + d * c * pz, yaw, pitch + p, w, h, l)
+    }
+    return n
+  }
+
+  /** Bloque que brilla: fogonazos, chispas y brasas. */
+  private glow(x: number, y: number, z: number, yaw: number, pitch: number, w: number, h: number, l: number, hue: number, light: number) {
+    if (this.glowN >= MAX_GLOWS) return
+    this.tmp.setHSL(hue, 1, light).toArray(this.glows.instanceColor!.array as Float32Array, this.glowN * 3)
+    put(this.glows.instanceMatrix.array as Float32Array, this.glowN++, x, y, z, yaw, pitch, w, h, l)
+  }
+
+  private sparkle(x: number, y: number, z: number, n: number, v: number, s = 0.09) {
+    for (let k = 0; k < n; k++) {
+      const p = this.spark[this.sparkAt++ % MAX_SPARKS], a = Math.random() * 6.283, out = v * (0.3 + Math.random() * 0.7)
+      p.x = x; p.y = y; p.z = z; p.vx = Math.cos(a) * out; p.vz = Math.sin(a) * out; p.vy = v * (0.3 + Math.random() * 0.8)
+      p.s = s * (0.6 + Math.random() * 0.8); p.life = 0.25 + Math.random() * 0.6
+    }
+  }
+
   reset() {
+    for (const p of this.spark) p.life = 0
     this.land.sync(); this.sky.restart()
     this.stuckN = 0; this.tracerList = []; this.blastList = []
     for (const b of this.bit) b.life = 0
@@ -273,12 +331,14 @@ export class View {
     c.updateProjectionMatrix(); c.updateMatrixWorld()
   }
 
-  /** Vestidos hay más que ver, así que deja acercarse el doble. */
-  private closest() { return (this.level === 'vestidos' ? 14 : 7) * this.scale }
+  /** Vestidos hay más que ver, así que deja acercarse el doble; y con el detalle más alto, el triple. */
+  private closest() { return (this.fine ? 21 : this.level === 'vestidos' ? 14 : 7) * this.scale }
   setZoom(z: number) { this.zoom = Math.max(0.9, Math.min(this.closest(), z)); this.pan(0, 0) }
   /** Cambia el detalle sin mover la cámara, salvo que esté más cerca de lo que admite el nuevo. */
   setLevel(level: Level) {
     this.level = level
+    this.land.refine(this.fine)
+    this.lodgedDirty = true
     if (this.zoom > this.closest()) this.setZoom(this.zoom)
   }
 
@@ -313,11 +373,19 @@ export class View {
   }
 
   private consume(sim: Sim) {
-    for (const t of sim.tracers) if (this.tracerList.length < MAX_TRACERS) this.tracerList.push({ ...t, life: 0.07 })
+    for (const t of sim.tracers) {
+      if (this.tracerList.length < MAX_TRACERS) this.tracerList.push({ ...t, life: 0.07 })
+      if (!this.fine) continue
+      // Las trazas cortas son chispas de acero contra acero, no disparos.
+      if (Math.hypot(t.tx - t.x, t.tz - t.z) < 1) this.sparkle(t.x, t.y, t.z, 3, 2, 0.05)
+      else if (Math.random() < 0.35) { this.smoke(t.x, t.y, t.z, 0.28); this.sparkle(t.tx, Math.max(t.ty, this.terrain.height(t.tx, t.tz)), t.tz, 2, 2.5, 0.05) }
+    }
     sim.tracers.length = 0
     for (const s of sim.stuck) {
       const w = WEAPONS[s.weapon], ball = w.kind === 'ball'
       const t = ball ? w.shot[0] : 0.07, l = ball ? w.shot[1] : w.id === 'lanza' ? 1.9 : 0.9
+      this.lodgedAt.set([s.x, ball ? s.y : s.y + l * 0.33, s.z, ball ? s.x : Math.atan2(s.vx, s.vz), ball ? 0.6 : -Math.atan2(s.vy, Math.hypot(s.vx, s.vz)), s.weapon], (this.stuckN % MAX_STUCK) * 6)
+      this.lodgedDirty = true
       if (ball) put(this.stuck.instanceMatrix.array as Float32Array, this.stuckN++ % MAX_STUCK, s.x, s.y, s.z, s.x, 0.6, t, t, l)
       else put(this.stuck.instanceMatrix.array as Float32Array, this.stuckN++ % MAX_STUCK, s.x, s.y + l * 0.33, s.z,
         Math.atan2(s.vx, s.vz), -Math.atan2(s.vy, Math.hypot(s.vx, s.vz)), 0.07, 0.07, l)
@@ -328,6 +396,10 @@ export class View {
     for (const b of sim.blasts) {
       if (this.blastList.length >= MAX_BLASTS) this.blastList.shift()
       this.blastList.push({ ...b, life: 0 })
+      if (this.fine) {
+        this.sparkle(b.x, b.y + 0.3, b.z, b.r < 2 ? 5 : 22, 3 + b.r * 1.6, 0.13)
+        for (let k = 0; k < (b.r < 2 ? 1 : 4); k++) { const a = k * 2.4, d = b.r * 0.3; this.smoke(b.x + Math.cos(a) * d, b.y + 0.4 + Math.random() * b.r * 0.4, b.z + Math.sin(a) * d, 0.35 + b.r * 0.06) }
+      }
       if (b.r < 2) continue
       for (let i = 0; i < 26; i++) {
         const p = this.bit[this.bitAt++ % MAX_BITS], a = Math.random() * 6.283, v = b.r * (0.5 + Math.random() * 1.6)
@@ -363,29 +435,58 @@ export class View {
 
   /** `alpha`: fracción entre el paso anterior y el actual; `dt`: segundos simulados desde el último dibujo. */
   render(sim: Sim, alpha: number, dt: number) {
+    const fine = this.fine
+    this.glowN = 0; this.moving = dt > 0
     this.consume(sim)
     this.land.update(dt); this.sky.update(dt)
     this.glide()
     this.updateCamera()
     this.drawUnits(sim, alpha)
-    this.commit(this.beasts, drawBeasts(sim, alpha, this.terrain, this.colors, this.beasts.instanceMatrix.array as Float32Array, this.beasts.instanceColor!.array as Float32Array))
+    this.commit(this.beasts, drawBeasts(sim, alpha, this.terrain, this.colors, this.beasts.instanceMatrix.array as Float32Array, this.beasts.instanceColor!.array as Float32Array, fine ? this.near() : undefined))
 
     let m = this.shots.instanceMatrix.array as Float32Array
     const back = (1 - alpha) * DT
+    const parts = fine && sim.shots * 6 <= MAX_MUNITIONS
+    let pieces = 0
     for (let k = 0; k < sim.shots; k++) {
       const w = WEAPONS[sim.sweapon[k]], vx = sim.svx[k], vy = sim.svy[k], vz = sim.svz[k]
       const [t, l] = w.shot
+      if (parts) {
+        const x = sim.sx[k] - vx * back, y = sim.sy[k] - vy * back, z = sim.sz[k] - vz * back, yaw = Math.atan2(vx, vz)
+        // Las rocas, las balas y las granadas ruedan por el aire.
+        const tumble = w.kind === 'ball' || w.id === 'granada' || w.fire > 0
+        pieces = this.assemble(this.munitions, pieces, FLYING[w.id] ?? FLYING.arco, x, y, z, yaw, tumble ? (sim.time - back) * 7 + k : -Math.atan2(vy, Math.hypot(vx, vz)))
+        if (w.id === 'bazooka' && dt > 0 && Math.random() < dt * 40) this.smoke(x - vx * 0.02, y, z - vz * 0.02, 0.3)
+        continue
+      }
       put(m, k, sim.sx[k] - vx * back, sim.sy[k] - vy * back, sim.sz[k] - vz * back,
         Math.atan2(vx, vz), -Math.atan2(vy, Math.hypot(vx, vz)), t, t, l)
     }
     this.commit(this.shots, sim.shots)
+    if (parts) this.shots.count = 0
+    this.commit(this.munitions, pieces)
+    if (fine && this.lodgedDirty) {
+      let n = 0
+      const p = this.lodgedAt
+      for (let k = 0; k < Math.min(this.stuckN, MAX_STUCK); k++) { const o = k * 6; n = this.assemble(this.lodged, n, FLYING[WEAPONS[p[o + 5]].id] ?? FLYING.arco, p[o], p[o + 1], p[o + 2], p[o + 3], p[o + 4]) }
+      this.commit(this.lodged, n)
+      this.lodgedDirty = false
+    }
+    if (!fine || !this.stuckN) this.lodged.count = 0
+    this.stuck.count = fine ? 0 : Math.min(this.stuckN, MAX_STUCK)
     this.burn(sim, back, dt)
 
     m = this.tracers.instanceMatrix.array as Float32Array
     this.tracerList = this.tracerList.filter(t => (t.life -= dt) > 0)
     this.tracerList.forEach((t, i) => {
       const dx = t.tx - t.x, dy = t.ty - t.y, dz = t.tz - t.z, h = Math.hypot(dx, dz), l = Math.hypot(h, dy)
-      put(m, i, t.x + dx / 2, t.y + dy / 2, t.z + dz / 2, Math.atan2(dx, dz), -Math.atan2(dy, h), 0.07, 0.07, l)
+      put(m, i, t.x + dx / 2, t.y + dy / 2, t.z + dz / 2, Math.atan2(dx, dz), -Math.atan2(dy, h), fine ? 0.045 : 0.07, fine ? 0.045 : 0.07, l)
+      if (!fine || t.life < 0.02 || l < 1) return
+      // Fogonazo en la boca del arma y chispazo donde da.
+      const yaw = Math.atan2(dx, dz), s = t.life / 0.07
+      this.glow(t.x + (dx / l) * 0.25, t.y + (dy / l) * 0.25, t.z + (dz / l) * 0.25, yaw, 0, 0.1, 0.1, 0.5 * s, 0.14, 0.75)
+      this.glow(t.x + (dx / l) * 0.12, t.y + (dy / l) * 0.12, t.z + (dz / l) * 0.12, yaw, 0.78, 0.28 * s, 0.2 * s, 0.2 * s, 0.09, 0.55)
+      this.glow(t.tx, t.ty, t.tz, yaw, 0.78, 0.12, 0.12, 0.12, 0.13, 0.7)
     })
     this.commit(this.tracers, this.tracerList.length)
 
@@ -395,6 +496,12 @@ export class View {
       const t = b.life / 0.42, r = b.r * 0.75 * Math.sqrt(t) * (t > 0.55 ? (1 - t) / 0.45 : 1) + 0.01
       put(m, i, b.x, b.y + r * 0.35, b.z, b.x, 0, r, r, r)
       this.blasts.setColorAt(i, this.tmp.setHSL(0.13 - t * 0.09, 1, 0.66 - t * 0.26))
+      if (!fine) return
+      // Lenguas que rompen la bola de fuego.
+      for (let k = 0; k < 10; k++) {
+        const a = k * 0.628 + b.x, up = 0.2 + (k % 3) * 0.45, q = r * (0.75 + (k % 4) * 0.12), s = r * (0.34 - t * 0.2)
+        this.glow(b.x + Math.cos(a) * Math.cos(up) * q, b.y + r * 0.35 + Math.sin(up) * q, b.z + Math.sin(a) * Math.cos(up) * q, a, up + t * 3, s, s, s, 0.15 - t * 0.1 - (k % 2) * 0.03, 0.72 - t * 0.3)
+      }
     })
     this.commit(this.blasts, this.blastList.length)
 
@@ -409,10 +516,25 @@ export class View {
       if (p.y < floor && p.y > floor - 3 && Math.abs(p.x) < BOARD.width / 2 && Math.abs(p.z) < BOARD.depth / 2) { p.y = floor; p.vy = 0; p.vx *= 0.8; p.vz *= 0.8 }
       const s = p.s * Math.max(0, Math.min(1, p.life * 2))
       const c = this.bits.instanceColor!.array, o = n * 3
+      if (fine) { // el humo, en jirones de varios tonos que se abren; los cascotes, irregulares
+        const puff = p.float ? 3 : 1, grow = p.float ? 0.75 + Math.min(0.5, 0.4 / (p.life + 0.4)) : 1
+        for (let k = 0; k < puff; k++) {
+          const a = p.r + k * 2.1, d = puff > 1 ? s * 0.42 * grow : 0, q = p.float ? s * grow * (0.72 - k * 0.12) : s, j = n * 3
+          c[j] = c[j + 1] = c[j + 2] = p.tone * (1 + (k - 1) * 0.16)
+          put(m, n++, p.x + Math.cos(a) * d, p.y + (k - 1) * d * 0.7, p.z + Math.sin(a) * d, a, p.float ? a : p.r + p.y, p.float ? q : q * (0.7 + (p.r % 0.5)), p.float ? q : q * 0.62, p.float ? q : q * (1.5 - (p.r % 0.7)))
+        }
+        continue
+      }
       c[o] = c[o + 1] = c[o + 2] = p.tone
       put(m, n++, p.x, p.y, p.z, p.r, p.float ? p.r : p.r + p.y, s, s, s)
     }
     this.commit(this.bits, n)
+    if (fine) for (const p of this.spark) if (p.life > 0) {
+      p.life -= dt; p.vy -= 9.8 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt
+      const l = Math.min(1, p.life * 3)
+      if (l > 0) this.glow(p.x, p.y, p.z, Math.atan2(p.vx, p.vz), -Math.atan2(p.vy, Math.hypot(p.vx, p.vz)), p.s * l, p.s * l, p.s * 3 * l, 0.05 + l * 0.09, 0.45 + l * 0.3)
+    }
+    this.commit(this.glows, this.glowN)
 
     this.renderer.render(this.scene, this.camera)
   }
@@ -421,14 +543,22 @@ export class View {
   private burn(sim: Sim, back: number, dt: number) {
     this.clock += dt
     const m = this.flames.instanceMatrix.array as Float32Array, col = this.flames.instanceColor!.array as Float32Array, time = this.clock
+    const fine = this.fine, most = fine ? FINE_FLAMES : MAX_FLAMES
     let n = 0
     const flame = (x: number, y: number, z: number, size: number, seed: number) => {
-      if (n >= MAX_FLAMES) return
+      if (n + 3 > most) return
       // Cada lengua sube, se estrecha y vuelve a empezar.
       const t = (time * (0.9 + (seed % 7) * 0.1) + seed * 0.37) % 1, s = size * (1 - t) * (0.7 + (seed % 5) * 0.12)
       this.tmp.setHSL(0.1 - t * 0.085, 1, 0.54 - t * 0.08)
       col[n * 3] = this.tmp.r; col[n * 3 + 1] = this.tmp.g; col[n * 3 + 2] = this.tmp.b
       put(m, n++, x + Math.sin(time * 3 + seed) * 0.12 + sim.gustX * t * size * 1.6, y + t * size * 2.4 + s * 0.5, z + sim.gustZ * t * size * 1.6, seed + t * 2, 0.4, s, s * 1.5, s)
+      if (!fine) return
+      // Una lengua menor y más clara al lado, y una pavesa que sube mucho más.
+      const a = seed * 2.4 + time, d = size * 0.34, u = (t + 0.45) % 1, e = size * (1 - u) * 0.5, w = (time * 0.35 + seed * 0.61) % 1
+      this.tmp.setHSL(0.145 - u * 0.05, 1, 0.68 - u * 0.12).toArray(col, n * 3)
+      put(m, n++, x + Math.cos(a) * d + sim.gustX * u * size, y + u * size * 1.8 + e * 0.5, z + Math.sin(a) * d + sim.gustZ * u * size, a, 0.5, e, e * 1.8, e)
+      this.tmp.setHSL(0.07, 1, 0.6 - w * 0.25).toArray(col, n * 3)
+      put(m, n++, x + Math.sin(a * 1.3 + w * 5) * size * 0.6 + sim.gustX * w * 5, y + w * size * 6, z + Math.cos(a * 1.7 + w * 4) * size * 0.6 + sim.gustZ * w * 5, a, w * 6, 0.07 * (1 - w), 0.07 * (1 - w), 0.07 * (1 - w))
     }
     for (const b of sim.blazes) {
       const p = b.prop, fade = Math.min(1, b.left / 2, (b.life - b.left) * 1.5 + 0.2)
@@ -477,25 +607,47 @@ export class View {
       Math.abs((x - lx) * c - (z - lz) * s) < u && Math.abs(y * cp - ((x - lx) * s + (z - lz) * c) * sp) < v
   }
 
+  /** Cuánto se dibuja de cada soldado según lo cerca que esté la cámara; con el detalle más alto, también según cuántos se vean. */
+  private style(sim: Sim, near: (x: number, y: number, z: number) => boolean): Look {
+    if (this.level === 'sencillo') return 'bar'
+    if (this.level === 'figuras') return 'figure'
+    const px = this.host.clientHeight / this.span(), usual: Look = px < CLOSE ? 'plain' : px < FACE ? 'full' : 'face'
+    if (!this.fine) return usual
+    let seen = 0
+    for (let i = 0; i < Math.min(sim.n, MAX_UNITS); i++) if (sim.state[i] !== St.Gone && near(sim.x[i], sim.y[i], sim.z[i])) seen++
+    if (px >= FINEST && seen * 1.1 <= Math.min(CROWD, this.crowd)) return 'fine'
+    return usual === 'plain' && seen <= this.crowd * 2.5 ? 'full' : usual
+  }
+
   private drawUnits(sim: Sim, a: number) {
     const array = (b: THREE.InstancedBufferAttribute | null) => b!.array as Float32Array
     const { bodies, limbs, arms, shields, engines } = this
-    const px = this.host.clientHeight / this.span()
-    const n = drawSoldiers(sim, a, this.terrain, this.colors, this.near(), {
+    const near = this.near(), fine = this.fine
+    const n = drawSoldiers(sim, a, this.terrain, this.colors, near, {
       trunk: array(bodies.instanceMatrix), trunkColor: array(bodies.instanceColor), limbs: array(limbs.instanceMatrix), limbsColor: array(limbs.instanceColor),
       held: array(arms.instanceMatrix), shields: array(shields.instanceMatrix), shieldsColor: array(shields.instanceColor),
-    }, MAX_UNITS, this.level === 'sencillo' ? 'bar' : this.level === 'figuras' ? 'figure' : px < CLOSE ? 'plain' : px < FACE ? 'full' : 'face', this.moods)
+      trims: array(this.trims.instanceMatrix), trimsColor: array(this.trims.instanceColor),
+    }, MAX_UNITS, this.style(sim, near), this.moods)
+    this.commit(this.trims, n.trims ?? 0)
     this.commit(bodies, n.bodies); this.commit(limbs, n.limbs); this.commit(arms, n.held); this.commit(shields, n.shields)
 
     const m = array(engines.instanceMatrix), col = array(engines.instanceColor)
-    let parts = 0
+    let parts = 0, guns = sim.relics.length
+    if (fine) for (let i = 0; i < n.bodies; i++) if (WEAPONS[sim.weapon[i]].engine) guns++
+    const rich = fine && guns * FINE_ENGINE <= MAX_ENGINE_PARTS
     for (let i = 0; i < n.bodies; i++) { // pieza apoyada en el suelo, delante del artillero
       const w = WEAPONS[sim.weapon[i]]
       if (!w.engine || (sim.mate[i] >= 0 && !sim.air[i] && sim.state[i] < St.Dying)) continue
       const x = sim.px[i] + (sim.x[i] - sim.px[i]) * a, z = sim.pz[i] + (sim.z[i] - sim.pz[i]) * a
-      parts = drawEngine(m, col, parts, w, x, z, sim.heading[i], sim.lunge[i], sim.cool[i], this.terrain, put)
+      parts = drawEngine(m, col, parts, w, x, z, sim.heading[i], sim.lunge[i], sim.cool[i], this.terrain, put, rich)
+      const kick = sim.lunge[i]
+      if (!fine || w.arc > 0.6 || kick < 0.5) continue
+      // Fogonazo y humareda en la boca.
+      const s = Math.sin(sim.heading[i]), c = Math.cos(sim.heading[i]), d = 2.3 + w.size[2] / 2, y = this.terrain.height(x + s * d, z + c * d) + 1.05 + w.arc * 0.4 * w.size[2] / 2, f = (kick - 0.7) / 0.3
+      if (f > 0) for (let k = 0; k < 4; k++) this.glow(x + s * (d + k * 0.32), y, z + c * (d + k * 0.32), sim.heading[i], k * 0.8, (0.75 - k * 0.15) * f, (0.75 - k * 0.15) * f, 0.7 * f, 0.13 - k * 0.02, 0.72 - k * 0.07)
+      if (this.moving && Math.random() < 0.5) this.smoke(x + s * (d + Math.random()), y, z + c * (d + Math.random()), 0.6)
     }
-    for (const r of sim.relics) parts = drawEngine(m, col, parts, WEAPONS[r.weapon], r.x, r.z, r.yaw, 0, 9, this.terrain, put)
+    for (const r of sim.relics) parts = drawEngine(m, col, parts, WEAPONS[r.weapon], r.x, r.z, r.yaw, 0, 9, this.terrain, put, rich)
     this.commit(engines, parts)
   }
 }
