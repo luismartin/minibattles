@@ -237,7 +237,7 @@ const LIST: [rule: string, what: string, file: string, find: string, into: strin
   ['R60', 'la pieza abandonada no se dibuja', VIEW, 'for (const r of sim.relics)', 'for (const r of [] as typeof sim.relics)'],
 
   // Monturas
-  ['R50', 'el escudo que aguanta no frena la carga', SIM, 'b.cool = 0.5; return }', 'continue }'],
+  ['R50', 'el escudo que aguanta no frena la carga', SIM, '0.4 : 0.7); this.lunge[j] = 1; if (b.bolt) continue; b.cool = 0.5; return }', '0.4 : 1); this.lunge[j] = 1; continue }'],
   ['R50', 'la carga no derriba', SIM, 'if (this.state[j] === St.Fight) this.timer[j] = 1.4 + this.rnd() * 1.2', ''],
   ['R50', 'la caballería no atropella', SIM, "(b.rider >= 0 || b.bolt || b.kind.id === 'elephant')) this.trample(b, v)", "(b.bolt || b.kind.id === 'elephant')) this.trample(b, v)"],
   ['R51', 'las picas no frenan a los caballos', SIM, 'const PIKE = 42', 'const PIKE = 0'],

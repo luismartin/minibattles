@@ -1474,7 +1474,7 @@ describe('caballería e infantería', () => {
     }
     const open = shock('espada')
     expect(open).toBeGreaterThan(35) // más de uno de cada cuatro
-    expect(shock('espada', true)).toBeLessThan(open - 2)
+    expect(shock('espada', true)).toBeLessThan(open - 4)
   })
 
   /** Un jinete contra un infante, sin que nadie dé golpes: solo cuenta el encontronazo. */
