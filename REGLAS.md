@@ -5,7 +5,7 @@ Todo lo que se ha pedido para Minibattles. Cada regla tiene al menos una prueba 
 ## Tablero
 
 - **R01** Mundo en miniatura: tablero blanco, acotado y con grosor, que flota sobre un vacío negro.
-- **R02** Nadie puede salir del tablero, ni siquiera por los aires.
+- **R02** Nadie puede salir del tablero, ni siquiera por los aires. La única excepción es quien escapa huyendo (R74).
 - **R03** Se puede añadir relieve, árboles, rocas y edificios.
 - **R04** El tablero se puede ampliar.
 - **R05** Los edificios se destruyen.
@@ -28,7 +28,7 @@ Todo lo que se ha pedido para Minibattles. Cada regla tiene al menos una prueba 
 ## Menús
 
 - **R70** Al abrir el juego hay un menú principal con «Iniciar batalla», que lleva a la preparación, y «Ajustes», con un engranaje.
-- **R71** La preparación solo muestra lo propio de esa batalla. Lo general (detalle, daño amigo, huida y cadencias) está en los ajustes, que se recuerdan y se pueden devolver a sus valores de partida.
+- **R71** La preparación solo muestra lo propio de esa batalla. Lo general (detalle, daño amigo, huida, escapatoria y cadencias) está en los ajustes, que se recuerdan y se pueden devolver a sus valores de partida.
 - **R72** En batalla, todas las opciones están recogidas tras un botón de menú que las despliega y las repliega, con un engranaje para los ajustes.
 - **R73** Los ajustes que se cambian en plena batalla se notan al momento, sin reiniciarla.
 
@@ -44,7 +44,9 @@ Todo lo que se ha pedido para Minibattles. Cada regla tiene al menos una prueba 
 - **R24** Las explosiones lanzan a los soldados por los aires.
 - **R25** El daño amigo se puede activar o desactivar.
 - **R26** A partir de cierta inferioridad, soldados al azar del bando que pierde empiezan a huir.
-- **R27** Los que huyen y se ven acorralados se defienden.
+- **R27** Los que huyen y se ven acorralados por enemigos se defienden. Si no se puede escapar del tablero, también los acorralados contra el borde.
+- **R74** Quien huye y alcanza el borde del tablero escapa: desaparece del mapa, con su montura si la lleva, y ya no vuelve. También los heridos graves que lleguen. Un ajuste, activado de partida, lo permite; desactivado, no hay escapatoria.
+- **R75** El marcador cuenta por separado los que están huyendo y los que ya han huido; sin escapatoria, solo los que están huyendo. Los huidos no siguen en pie: un ejército que escapa entero pierde, y el mensaje final dice cuántos escaparon.
 - **R28** Los arcos disparan a un ritmo pausado por defecto, y ese ritmo se puede regular.
 - **R41** La cadencia de todas las armas de disparo o lanzamiento (lanzas, fusiles, metralletas, granadas, bazookas, cañones...) se regula igual que la de los arcos.
 
@@ -92,7 +94,7 @@ Todo lo que se ha pedido para Minibattles. Cada regla tiene al menos una prueba 
 - **R33** Los objetos grandes entre dos soldados impiden que se vean.
 - **R34** Los soldados se parapetan.
 - **R35** Los soldados atacan por sorpresa.
-- **R36** Los que huyen se esconden si pueden.
+- **R36** Los que huyen se esconden si pueden. Si se puede escapar, solo cuando el escondite queda más cerca que el borde; allí recobran el aliento y, sin enemigos cerca, siguen hacia el borde.
 - **R53** Quien se esconde se queda quieto, y solo cambia de sitio si intuye que lo van a descubrir.
 - **R54** Descubierto y sin cobijo, huye; si lo tapa un edificio y no hay enemigos hacia donde va, lo rodea. Quien acechaba para atacar, si no puede rodearlo, sale a luchar.
 

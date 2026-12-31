@@ -45,7 +45,7 @@ await Promise.all(Array.from({ length: workers }, async (_, w) => {
     if (!r.ok) throw new Error('hay pruebas que fallan sin ninguna avería:\n' + r.out.slice(-3000))
   }
   while (turn < jobs.length) {
-    const s = jobs[turn++], file = join(dir, s.file), good = readFileSync(file, 'utf8')
+    const s = jobs[turn++], file = join(dir, s.file), good = readFileSync(file, 'utf8').replaceAll('\r\n', '\n')
     if (good.split(s.find).length !== 2) throw new Error(`${s.rule} «${s.what}»: el texto no aparece una sola vez en ${s.file}`)
     writeFileSync(file, good.replace(s.find, () => s.into))
     const start = performance.now()

@@ -92,8 +92,8 @@ describe('combate', () => {
     expect(run(battle(['espada', 300], ['espada', 120]), 300).winner).toBe(0)
   })
 
-  it('R27 quien huye y queda acorralado contra el borde se defiende con su arma', () => {
-    const s = battle(['espada', 1], ['punos', 1])
+  it('R27 quien huye y queda acorralado contra el borde se defiende con su arma, si no hay escapatoria', () => {
+    const s = battle(['espada', 1], ['punos', 1], { escape: false })
     s.state[0] = St.Flee
     s.x[0] = -HALF_X + 0.5; s.z[0] = 0
     s.x[1] = -HALF_X + 2; s.z[1] = 0
@@ -119,6 +119,101 @@ describe('combate', () => {
     for (let t = 0; t < 1; t += DT) s.step()
     expect(s.cornered[0]).toBe(0)
     expect(s.x[0]).toBeLessThan(-1.5)
+  })
+
+  /** Un fugitivo a `x` metros del centro, hacia la izquierda, y un enemigo a su derecha. */
+  const runaway = (x: number, extra: Partial<BattleConfig> = {}, gap = 10) => {
+    const s = battle(['espada', 1], ['punos', 1], extra)
+    s.state[0] = St.Flee
+    s.x[0] = -x; s.z[0] = 0; s.x[1] = gap - x; s.z[1] = 0
+    return s
+  }
+
+  it('R74 R75 quien huye y llega al borde escapa: ni sigue huyendo, ni está en pie, ni ha muerto', () => {
+    const s = run(runaway(HALF_X - 10), 20)
+    expect(s.state[0]).toBe(St.Gone)
+    expect(s.counts[0]).toEqual({ start: 1, fight: 0, flee: 0, wounded: 0, dying: 0, dead: 0, gone: 1 })
+    expect(s.winner).toBe(1)
+    // Ya no está: nada lo alcanza, ni vuelve.
+    const at = [s.x[0], s.z[0], s.hp[0]]
+    ;(s as unknown as { explode(x: number, y: number, z: number, w: (typeof WEAPONS)[0], t: number): void }).explode(s.x[0], 0, s.z[0], WEAPONS.find(w => w.id === 'canon')!, 1)
+    for (let t = 0; t < 3; t += DT) s.step()
+    expect([s.x[0], s.z[0], s.hp[0]]).toEqual(at)
+    expect(s.state[0]).toBe(St.Gone)
+  })
+
+  it('R74 sin escapatoria nadie desaparece, tampoco si se quita a media batalla', () => {
+    for (const late of [false, true]) {
+      const s = runaway(HALF_X - 10, { escape: late })
+      for (let t = 0; t < 1; t += DT) s.step()
+      s.cfg.escape = false
+      run(s, 20)
+      expect(s.counts[0].gone).toBe(0)
+    }
+  })
+
+  it('R74 quien huye va al borde que le queda a mano, no solo lejos del enemigo', () => {
+    const s = battle(['espada', 1], ['punos', 1])
+    s.state[0] = St.Flee
+    // El borde de arriba está a 12 m, en diagonal; el que queda justo enfrente del enemigo, a 60.
+    s.x[0] = 0; s.z[0] = 12 - HALF_Z; s.x[1] = 8; s.z[1] = 20 - HALF_Z
+    run(s, 8)
+    expect(s.state[0]).toBe(St.Gone)
+    expect(HALF_Z - Math.abs(s.z[0])).toBeLessThan(1)
+  })
+
+  it('R74 el jinete escapa con su montura, y el herido grave si llega', () => {
+    const s = new Sim({ squads: [{ ...squad(0, 'espada', 1), mount: 'horse' }, squad(1, 'punos', 1)], friendlyFire: true, fleeRatio: 2, seed: 7 })
+    s.state[0] = St.Flee; s.x[0] = 15 - HALF_X; s.z[0] = 0; s.x[1] = 30 - HALF_X; s.z[1] = 0
+    run(s, 20)
+    expect(s.state[0]).toBe(St.Gone)
+    const b = s.beasts[0], x = b.x
+    for (let t = 0; t < 2; t += DT) s.step()
+    expect(b.x).toBe(x)
+    const hurt = runaway(HALF_X - 3, {}, 30)
+    hurt.state[0] = St.Wounded; hurt.hp[0] = 35
+    run(hurt, 20)
+    expect(hurt.state[0]).toBe(St.Gone)
+  })
+
+  it('R27 aunque se pueda escapar, el rodeado por enemigos lejos del borde se defiende', () => {
+    const s = battle(['espada', 1], ['punos', 6])
+    s.state[0] = St.Flee; s.x[0] = s.z[0] = 0
+    for (let k = 0; k < 6; k++) { s.x[k + 1] = Math.cos(k * Math.PI / 3) * 2.2; s.z[k + 1] = Math.sin(k * Math.PI / 3) * 2.2 }
+    let stood = false
+    for (let t = 0; t < 3; t += DT) { s.step(); stood ||= s.cornered[0] === 1 }
+    expect(stood).toBe(true)
+  })
+
+  it('R36 con el borde más cerca que el refugio, no se para a esconderse', () => {
+    let tried = 0, hid = 0
+    for (let seed = 1; seed <= 12; seed++) {
+      const terrain = new Terrain({ seed, relief: 0, trees: 0, rocks: 40, houses: 0 }), p = terrain.props.find(p => p.r > 1.3 && HALF_X - Math.abs(p.x) > 4 && HALF_X - Math.abs(p.x) < 10 && Math.abs(p.z) < 20)
+      if (!p) continue
+      tried++
+      // A 5 m del borde, con la roca más lejos, de lado, y el enemigo en diagonal.
+      for (const escape of [true, false]) {
+        const side = Math.sign(p.x), s = battle(['espada', 1], ['punos', 1], { terrain, escape })
+        s.state[0] = St.Flee; s.x[0] = side * (HALF_X - 5); s.z[0] = p.z - 12; s.x[1] = side * (HALF_X - 15); s.z[1] = p.z - 24
+        let hidden = false
+        run(s, 6, () => { hidden ||= !!s.cover[0] })
+        if (!escape) hid += +hidden
+        else { expect(hidden).toBe(false); expect(s.state[0]).toBe(St.Gone) }
+      }
+    }
+    expect(tried).toBeGreaterThan(2)
+    expect(hid).toBeGreaterThan(0)
+  })
+
+  it('R74 R75 en una batalla de verdad escapan unos cuantos, y las cuentas cuadran', () => {
+    let gone = 0
+    for (const seed of [1, 2, 3]) {
+      const s = run(battle(['espada', 300], ['espada', 120], { fleeRatio: 1.2, seed }), 300), c = s.counts[1]
+      expect(s.winner).toBe(0)
+      expect(c.fight + c.flee + c.wounded + c.dying + c.dead + c.gone).toBe(120)
+      gone += c.gone
+    }
+    expect(gone).toBeGreaterThan(5)
   })
 
   it('R26 un bando que se derrumba huye', () => {
@@ -705,11 +800,13 @@ describe('cuerpo a cuerpo', () => {
   it('R46 en una refriega grande no se amontonan ni se ensañan muchos con uno', () => {
     const s = battle(['espada', 300], ['espada', 300], {}, 10)
     let near = 0, seen = 0, pairs = 0, most = 0
+    // Quiénes van de verdad a por él: la cuenta que lleva la simulación aún incluye un instante a los que acaban de dejarlo.
+    const second = (s as unknown as { second: Int32Array }).second, on = (i: number) => { let n = 0; for (let j = 0; j < s.n; j++) if (s.state[j] < St.Dying && (s.mate[j] === i || second[j] === i)) n++; return n }
     run(s, 30, () => {
       if (s.time < 6 || s.tick % 15) return
       for (let i = 0; i < s.n; i++) {
         if (s.state[i] !== St.Fight || s.mate[i] < 0) continue
-        pairs++; most = Math.max(most, s.crowd[i])
+        pairs++; most = Math.max(most, on(i))
         for (let j = 0; j < s.n; j++) {
           if (j === i || s.state[j] !== St.Fight) continue
           const d = Math.hypot(s.x[i] - s.x[j], s.z[i] - s.z[j])
@@ -1095,9 +1192,9 @@ describe('caballería e infantería', () => {
 
 describe('escondites', () => {
   /** Un fugitivo tras una casa y un enemigo inmóvil al otro lado. */
-  const hide = () => {
+  const hide = (escape = false) => {
     const terrain = new Terrain({ seed: 3, relief: 0, trees: 0, rocks: 0, houses: 1 }), h = terrain.props[0]
-    const s = battle(['espada', 1], ['punos', 1], { terrain }), side = h.x > 0 ? 1 : -1
+    const s = battle(['espada', 1], ['punos', 1], { terrain, escape }), side = h.x > 0 ? 1 : -1
     s.state[0] = St.Flee
     s.x[0] = h.x; s.z[0] = h.z + h.hd + 1; s.x[1] = h.x - side * (h.hw + 14); s.z[1] = h.z
     const foe = { x: s.x[1], z: s.z[1], vx: 0, vz: 0 }
@@ -1107,6 +1204,21 @@ describe('escondites', () => {
     return { s, h, side, foe, step }
   }
   const visible = (s: Sim) => (s as unknown as { look(i: number, t: number): boolean }).look(1, 0)
+
+  it('R36 R53 si se puede escapar, el escondido espera con el enemigo cerca, y sin él sigue hasta el borde', () => {
+    const near = hide(), x = near.s.x[0], z = near.s.z[0]
+    near.s.cfg.escape = true
+    // El enemigo, a 14 m y justo al otro lado de la casa: cerca, pero sin verlo.
+    const c = Math.hypot(near.h.x - x, near.h.z - z), k = (14 - c) / c
+    near.foe.x = near.h.x + (near.h.x - x) * k; near.foe.z = near.h.z + (near.h.z - z) * k
+    for (let t = 0; t < 10; t += DT) near.step()
+    expect(Math.hypot(near.s.x[0] - x, near.s.z[0] - z)).toBeLessThan(0.05)
+    const { s, foe, step, h } = hide()
+    s.cfg.escape = true
+    foe.x = h.x > 0 ? -50 : 50
+    for (let t = 0; t < 40 && s.counts[0].gone === 0; t += DT) { s.state[0] === St.Gone || step() }
+    expect(s.counts[0].gone).toBe(1)
+  })
 
   it('R53 el escondido no se mueve mientras nadie lo amenace', () => {
     const { s, foe, step } = hide(), x = s.x[0], z = s.z[0]
@@ -1132,7 +1244,7 @@ describe('escondites', () => {
 
   it('R54 descubierto tras una roca, sale huyendo', () => {
     const terrain = new Terrain({ seed: 6, relief: 0, trees: 0, rocks: 40, houses: 0 }), p = terrain.props.find(p => p.r > 1.6 && Math.abs(p.x) < 30 && Math.abs(p.z) < 25)!
-    const s = battle(['espada', 1], ['punos', 1], { terrain })
+    const s = battle(['espada', 1], ['punos', 1], { terrain, escape: false })
     s.state[0] = St.Flee
     s.x[0] = p.x; s.z[0] = p.z + p.r + 1; s.x[1] = p.x - 14; s.z[1] = p.z
     const hold = (x: number, z: number) => { s.x[1] = x; s.z[1] = z; s.state[0] = St.Flee; s.winner = -1; s.step() }
