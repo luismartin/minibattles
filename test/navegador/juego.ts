@@ -26,9 +26,10 @@ export const test = base.extend<{ errors: string[] }>({
 
 /**
  * Abre el juego con el azar fijado, para que todas las veces salga lo mismo.
+ * Entra en la preparación, salvo que se pida quedarse en el menú principal con `menu`.
  * `still`: además, el tiempo solo avanza con `tick`, así que da igual lo rápido que sea el equipo.
  */
-export async function open(page: Page, { still = false, url = '/' } = {}) {
+export async function open(page: Page, { still = false, url = '/', menu = false } = {}) {
   await page.addInitScript(still => {
     let s = 7
     Math.random = () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), s | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
@@ -46,6 +47,21 @@ export async function open(page: Page, { still = false, url = '/' } = {}) {
   await page.goto(url)
   await expect(page.locator('#stage canvas')).toBeVisible()
   if (still) await page.evaluate(() => window.tick(1))
+  if (!menu) await page.click('#play')
+}
+
+/** Pulsa una opción del menú desplegable de la batalla, y lo deja recogido. */
+export async function option(page: Page, sel: string) {
+  if (!await page.locator('#bar').isVisible()) await page.click('#burger')
+  await page.click(sel)
+  if (await page.locator('#bar').isVisible()) await page.click('#burger')
+}
+/** Elige el detalle de los soldados en los ajustes, desde donde se esté. */
+export async function detail(page: Page, level: 'sencillo' | 'figuras' | 'vestidos') {
+  if (await page.locator('#burger').isVisible()) await page.click('#burger')
+  await page.locator('.gear').filter({ visible: true }).first().click()
+  await page.selectOption('#level', level)
+  await page.click('#closeSettings')
 }
 
 export interface Picture { w: number; h: number; data: number[] }

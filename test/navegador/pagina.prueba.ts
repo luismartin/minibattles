@@ -1,6 +1,6 @@
 /** La página en un Chrome de verdad: maquetación, ratón, teclado y reloj reales. */
 import type { Page } from '@playwright/test'
-import { expect, look, open, spot, test } from './juego'
+import { detail, expect, look, open, option, spot, test } from './juego'
 
 const box = async (page: Page, sel: string) => (await page.locator(sel).boundingBox())!
 /** En batalla, escenario y lienzo tienen que ocupar la ventana entera. */
@@ -29,8 +29,13 @@ const INTRUDERS: Record<string, () => void> = {
 }
 
 for (const [where, add] of Object.entries(INTRUDERS)) test(`R43 un elemento de una extensión ${where} no le quita sitio al juego`, async ({ page }) => {
-  await open(page, { still: true })
+  await open(page, { still: true, menu: true })
   await page.evaluate(add)
+  // El menú principal, la preparación y la batalla.
+  const menu = await box(page, '#menu'), stage = await box(page, '#stage'), { width, height } = page.viewportSize()!
+  expect([menu.x, menu.y, menu.height]).toEqual([0, 0, height])
+  expect([stage.x, stage.x + stage.width, stage.height]).toEqual([menu.width, width, height])
+  await page.click('#play')
   await shares(page)
   await page.click('#start')
   await fills(page)
@@ -43,8 +48,10 @@ for (const [width, height] of [[1920, 950], [1280, 600], [900, 1300], [390, 844]
   await page.click('#start')
   await fills(page)
   await expect(page.locator('#panel')).toBeHidden()
-  for (const b of ['#pause', '#back', '#center']) await expect(page.locator(b)).toBeInViewport({ ratio: 1 })
-  await page.click('#back')
+  await page.click('#burger')
+  for (const b of ['#burger', '#pause', '#center', '#back', '#bar .gear', '#bar .home']) await expect(page.locator(b)).toBeInViewport({ ratio: 1 })
+  await page.click('#burger')
+  await option(page, '#back')
   await shares(page)
 })
 
@@ -117,26 +124,48 @@ test('R37 R38 la rueda acerca y aleja, y arrastrar gira', async ({ page }) => {
   expect(await page.evaluate(() => scrollY)).toBe(0) // la página no se desplaza
 })
 
+for (const [width, height] of [[1280, 600], [390, 844]]) test(`R70 R71 R72 con el ratón se recorren los menús en ${width} × ${height}, y todo cabe`, async ({ page }) => {
+  await page.setViewportSize({ width, height })
+  await open(page, { still: true, menu: true })
+  const inside = (sel: string) => expect(page.locator(sel), sel).toBeInViewport({ ratio: 1 })
+  await inside('#play'); await inside('#menu .gear')
+  await page.click('#menu .gear')
+  await inside('#closeSettings'); await inside('#level')
+  await page.locator('#defaults').scrollIntoViewIfNeeded(); await inside('#defaults')
+  await page.click('#closeSettings')
+  await expect(page.locator('#settings')).toBeHidden()
+  await page.click('#play')
+  await inside('#start'); await expect(page.locator('#menu')).toBeHidden()
+  await page.click('#start')
+  await expect(page.locator('#bar')).toBeHidden(); await inside('#burger')
+  await page.click('#burger')
+  await page.click('#bar .gear')
+  await inside('#closeSettings'); await expect(page.locator('#bar')).toBeHidden()
+  await page.click('#closeSettings')
+  await option(page, '#bar .home')
+  await inside('#play')
+})
+
 test('R17 la batalla avanza sola con el reloj de verdad, y la pausa la detiene', async ({ page }) => {
   await open(page)
   await page.click('#start')
   const time = () => page.evaluate(() => window.mb.sim.time)
   await expect.poll(time).toBeGreaterThan(0.5)
   await page.locator('body').press('Space')
-  await expect(page.locator('#pause')).toHaveText('Seguir')
+  await expect(page.locator('#resume')).toBeVisible()
   const at = await time()
   await page.waitForTimeout(300)
   expect(await time()).toBe(at)
-  await page.click('#pause')
+  await option(page, '#pause')
   await expect.poll(time).toBeGreaterThan(at)
 })
 
 test('R67 el detalle elegido en plena batalla sigue puesto al volver a abrir la página', async ({ page }) => {
   await open(page, { still: true })
   await page.click('#start')
-  await page.selectOption('#bar .level', 'vestidos')
+  await detail(page, 'vestidos')
   await page.reload()
-  await expect(page.locator('#panel .level')).toHaveValue('vestidos')
+  await expect(page.locator('#level')).toHaveValue('vestidos')
   expect(await page.evaluate(() => window.mb.view.level)).toBe('vestidos')
 })
 
@@ -147,6 +176,6 @@ test('R65 todas las batallas de ejemplo se dibujan y empiezan sin errores', asyn
     await page.click('#start')
     await page.evaluate(() => { window.tick(60); window.tick(1, 50, true) })
     expect(await page.evaluate(() => window.mb.sim.time), (await o.textContent())!).toBeGreaterThan(2)
-    await page.click('#back')
+    await option(page, '#back')
   }
 })

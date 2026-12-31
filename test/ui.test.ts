@@ -46,6 +46,7 @@ beforeAll(async () => {
   let seed = 7
   vi.spyOn(Math, 'random').mockImplementation(() => { seed = (Math.imul(seed, 48271) >>> 0) % 2147483647; return seed / 2147483647 })
   document.body.innerHTML = html.match(/<body[^>]*>([\s\S]*)<\/body>/)![1].replace(/<script[\s\S]*?<\/script>/g, '')
+  document.head.append(Object.assign(document.createElement('style'), { textContent: css }))
   Object.defineProperty(HTMLElement.prototype, 'clientWidth', { get: () => W })
   Object.defineProperty(HTMLElement.prototype, 'clientHeight', { get: () => H })
   HTMLElement.prototype.getBoundingClientRect = () => ({ left: 0, top: 0, width: W, height: H, right: W, bottom: H, x: 0, y: 0, toJSON() {} })
@@ -70,6 +71,71 @@ describe('interfaz', () => {
     expect(box.max.y - box.min.y).toBe(BOARD.thickness)
   })
 
+  it('R70 al abrir sale el menú principal, que lleva a la preparación y a los ajustes', () => {
+    const visible = () => ['menu', 'panel'].map(id => getComputedStyle($(id)).display !== 'none')
+    expect(document.body.dataset.mode).toBe('menu')
+    expect(visible()).toEqual([true, false])
+    expect($('play').textContent).toBe('Iniciar batalla')
+    const gear = document.querySelector<HTMLButtonElement>('#menu .gear')!
+    expect(gear.textContent).toBe('Ajustes'); expect(gear.querySelector('svg')).toBeTruthy()
+    gear.click(); expect($('settings').hidden).toBe(false)
+    $('closeSettings').click(); expect($('settings').hidden).toBe(true)
+    $('play').click()
+    expect(document.body.dataset.mode).toBe('setup'); expect(visible()).toEqual([false, true])
+    document.querySelector<HTMLButtonElement>('#panel .home')!.click()
+    expect(visible()).toEqual([true, false])
+    $('play').click()
+  })
+
+  it('R71 la preparación solo tiene lo de esa batalla; lo general está en los ajustes', () => {
+    for (const id of ['preset', 'size', 'land', 'road', 'teams', 'random', 'start']) expect($(id).closest('#panel'), id).toBeTruthy()
+    for (const id of ['level', 'ff', 'flee', 'pauses']) { expect($(id).closest('#settings'), id).toBeTruthy(); expect($(id).closest('#panel'), id).toBeNull() }
+  })
+
+  it('R71 los ajustes vuelven a sus valores de partida', () => {
+    const arco = document.querySelector<HTMLInputElement>('#pauses input[data-w=arco]')!, ff = $<HTMLInputElement>('ff'), rules = () => [mb.sim.cfg.friendlyFire, mb.sim.cfg.fleeRatio, mb.sim.cfg.pauses!.arco]
+    set(arco, '10', 'input'); set($<HTMLInputElement>('flee'), '4', 'input'); ff.checked = false; ff.dispatchEvent(new Event('change'))
+    expect(rules()).toEqual([false, 4, 10])
+    $('defaults').click()
+    expect(rules()).toEqual([true, 2, 7])
+  })
+
+  it('R72 en batalla todo está tras el botón de menú, que se abre y se cierra', () => {
+    $('start').click()
+    const bar = $('bar'), burger = $('burger'), key = (k: string) => dispatchEvent(Object.assign(new Event('keydown'), { key: k }))
+    const shown = () => all<HTMLButtonElement>('body button, body select, body input').filter(e => { for (let p: HTMLElement | null = e; p; p = p.parentElement) if (p.hidden || getComputedStyle(p).display === 'none') return false; return true })
+    expect(shown()).toEqual([burger])
+    burger.click()
+    expect(bar.hidden).toBe(false); expect(burger.getAttribute('aria-expanded')).toBe('true')
+    for (const id of ['pause', 'speed', 'center', 'back']) expect(bar.contains($(id)), id).toBe(true)
+    for (const c of ['.full', '.home', '.gear svg']) expect(bar.querySelector(c), c).toBeTruthy()
+    burger.click(); expect(shown()).toEqual([burger])
+    key('Escape'); expect(bar.hidden).toBe(false)
+    bar.querySelector<HTMLButtonElement>('.gear')!.click()
+    expect(bar.hidden).toBe(true); expect($('settings').hidden).toBe(false)
+    key('Escape'); expect($('settings').hidden).toBe(true); expect(bar.hidden).toBe(true)
+    // En pausa y con el menú cerrado, se ve que está parada y cómo seguir.
+    key(' '); expect(shown()).toContain($('resume'))
+    $('resume').click(); expect(shown()).toEqual([burger])
+    burger.click(); bar.querySelector<HTMLButtonElement>('.home')!.click()
+    expect(document.body.dataset.mode).toBe('menu'); expect(bar.hidden).toBe(true)
+    $('play').click()
+  })
+
+  it('R73 los ajustes cambiados en plena batalla se aplican a esa misma batalla', () => {
+    $('start').click()
+    const s = mb.sim, ff = $<HTMLInputElement>('ff'), arco = document.querySelector<HTMLInputElement>('#pauses input[data-w=arco]')!
+    for (let k = 0; k < 10; k++) tick(50)
+    const time = s.time, archer = s.weapon.indexOf(WEAPONS.findIndex(w => w.id === 'arco')), other = s.weapon.indexOf(WEAPONS.findIndex(w => w.id !== 'arco' && s.weapon.includes(WEAPONS.indexOf(w))))
+    s.cool[archer] = 6; s.cool[other] = 6
+    set(arco, '3.5', 'input')
+    expect(s.cool[archer]).toBeCloseTo(3); expect(s.cool[other]).toBe(6)
+    ff.checked = false; ff.dispatchEvent(new Event('change')); set($<HTMLInputElement>('flee'), '3', 'input')
+    expect([s.cfg.pauses!.arco, s.cfg.friendlyFire, s.cfg.fleeRatio]).toEqual([3.5, false, 3])
+    expect(mb.sim).toBe(s); expect(s.time).toBe(time)
+    $('back').click(); $('defaults').click()
+  })
+
   it('R12 se elige cuántos soldados hay, hasta miles por bando', () => {
     const n = all<HTMLInputElement>('.team[data-t="0"] .squad input')[0]
     set(n, '1500', 'input')
@@ -87,6 +153,7 @@ describe('interfaz', () => {
     tick(16)
     expect(mesh('bodies').count).toBe(4000)
     set($<HTMLSelectElement>('size'), '1'); set($<HTMLSelectElement>('preset'), '0')
+    set(all<HTMLInputElement>('.team[data-t="0"] .squad input')[0], '30')
   })
 
   it('R13 el color elegido es el de los soldados', () => {
@@ -177,7 +244,7 @@ describe('interfaz', () => {
     expect(box()).toBeUndefined()
   })
 
-  it('R25 R28 R41 daño amigo y cadencia de cada arma se eligen en el panel', () => {
+  it('R25 R28 R41 daño amigo y cadencia de cada arma se eligen en los ajustes', () => {
     expect(mb.sim.cfg.pauses!.arco).toBe(7)
     for (const id of ['lanza', 'arco', 'rifle', 'metralleta', 'granada', 'bazooka', 'catapulta', 'catapulta-fuego', 'canon-bala', 'canon-granada', 'canon']) {
       const r = document.querySelector<HTMLInputElement>(`#pauses input[data-w=${id}]`)!
@@ -268,7 +335,7 @@ describe('interfaz', () => {
     expect(near).toBeGreaterThan(3); expect(near).toBeLessThan(10)
     expect(far).toBeGreaterThan(0.7); expect(far).toBeLessThanOrEqual(1)
     // Vestidos deja acercarse el doble; al volver a las figuras, la cámara retrocede a su tope.
-    const level = all<HTMLSelectElement>('select.level')[0]
+    const level = $<HTMLSelectElement>('level')
     set(level, 'vestidos')
     for (let i = 0; i < 100; i++) wheel(-200)
     expect(mb.view.zoom).toBeCloseTo(near * 2, 5)
@@ -513,23 +580,22 @@ describe('figuras de los soldados', () => {
     expect(run(true)).toEqual(run(false))
   })
 
-  it('R67 el detalle se elige en el panel y en plena batalla, a la vez en los dos sitios, y se recuerda', () => {
-    const [bar, panel] = all<HTMLSelectElement>('select.level')
-    expect(bar.closest('#bar')).toBeTruthy(); expect(panel.closest('#panel')).toBeTruthy()
-    expect([...panel.options].map(o => o.textContent)).toEqual(['Sencillo', 'Figuras', 'Vestidos'])
-    expect(panel.value).toBe('figuras')
+  it('R67 el detalle se elige en los ajustes, también en plena batalla, y se recuerda', () => {
+    const level = $<HTMLSelectElement>('level')
+    expect([...level.options].map(o => o.textContent)).toEqual(['Sencillo', 'Figuras', 'Vestidos'])
+    expect(level.value).toBe('figuras')
     mb.view.look.set(0, 0, 0); mb.view.setZoom(1.5)
-    const pieces = (s: HTMLSelectElement, v: string) => { set(s, v); tick(16); expect([bar.value, panel.value]).toEqual([v, v]); expect(localStorage.getItem('detalle')).toBe(v); return mesh('limbs').count }
-    const plain = pieces(panel, 'figuras')
+    const pieces = (v: string) => { set(level, v); tick(16); expect(localStorage.getItem('detalle')).toBe(v); return mesh('limbs').count }
+    const plain = pieces('figuras')
     $('start').click()
     const sim = mb.sim
-    expect(pieces(bar, 'sencillo')).toBe(0)
+    expect(pieces('sencillo')).toBe(0)
     expect(mesh('bodies').count).toBe(sim.n)
     expect(mb.sim).toBe(sim) // la batalla sigue siendo la misma
     $('back').click(); (mb.view as unknown as { goal: null }).goal = null
     mb.view.look.set(0, 0, 0); mb.view.setZoom(1.5)
-    expect(pieces(bar, 'vestidos')).toBeGreaterThan(plain * 1.3)
-    pieces(bar, 'figuras')
+    expect(pieces('vestidos')).toBeGreaterThan(plain * 1.3)
+    pieces('figuras')
   })
 
   it('R67 la barra mide lo mismo que la figura', () => {
@@ -597,4 +663,18 @@ describe('figuras de los soldados', () => {
     const count = (look: Look) => draw(pair(), true, look).n.limbs
     expect(count('face')).toBeGreaterThan(count('full')); expect(count('full')).toBeGreaterThan(count('plain'))
   })
+})
+
+// La última: carga otra copia del juego en la misma página.
+it('R71 los ajustes se recuerdan al volver a abrir el juego, y los guardados que no valen se ignoran', async () => {
+  const reopen = async () => { vi.resetModules(); await import('../src/main'); const c = (window as unknown as { mb: typeof mb }).mb.sim.cfg; return [c.friendlyFire, c.fleeRatio, c.pauses!.arco] }
+  const ff = $<HTMLInputElement>('ff')
+  set(document.querySelector<HTMLInputElement>('#pauses input[data-w=arco]')!, '10', 'input'); set($<HTMLInputElement>('flee'), '4', 'input')
+  ff.checked = false; ff.dispatchEvent(new Event('change'))
+  const page = () => { document.body.innerHTML = html.match(/<body[^>]*>([\s\S]*)<\/body>/)![1].replace(/<script[\s\S]*?<\/script>/g, '') }
+  page(); expect(await reopen()).toEqual([false, 4, 10])
+  for (const bad of ['{roto', 'null', '{"fleeRatio":"x","pauses":{"arco":null}}']) {
+    localStorage.setItem('ajustes', bad)
+    page(); expect(await reopen(), bad).toEqual([true, 2, 7])
+  }
 })

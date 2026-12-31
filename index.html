@@ -8,30 +8,47 @@
   <link rel="icon" href="data:," />
   <link rel="stylesheet" href="/src/style.css" />
 </head>
-<body data-mode="setup">
+<body data-mode="menu">
+  <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+    <symbol id="gear" viewBox="0 0 24 24">
+      <g fill="none" stroke="currentColor" stroke-width="3"><circle cx="12" cy="12" r="6" /><circle cx="12" cy="12" r="9" stroke-dasharray="3.534" /></g>
+    </symbol>
+  </svg>
+
+  <nav id="menu" aria-label="Menú principal">
+    <h1>Minibattles</h1>
+    <button id="play" class="primary">Iniciar batalla</button>
+    <button class="gear"><svg aria-hidden="true"><use href="#gear" /></svg>Ajustes</button>
+    <button class="full">Pantalla completa</button>
+  </nav>
+
   <main id="stage" aria-label="Tablero de batalla">
     <div id="score" aria-live="off"></div>
     <p id="hint" hidden></p>
     <div id="result" role="status" hidden></div>
-    <div id="bar">
+    <button id="resume" hidden>En pausa. Seguir</button>
+    <button id="burger" aria-label="Menú" aria-expanded="false" aria-controls="bar"><i></i><i></i><i></i></button>
+    <div id="bar" hidden>
       <button id="pause">Pausa</button>
       <div class="seg" id="speed" role="group" aria-label="Velocidad">
         <button data-v="0.25">¼×</button><button data-v="0.5">½×</button><button data-v="1" aria-pressed="true">1×</button><button data-v="2">2×</button><button data-v="4">4×</button>
       </div>
-      <select class="level" aria-label="Detalle de los soldados"></select>
       <button id="center">Centrar</button>
       <button class="full">Pantalla completa</button>
+      <button class="gear"><svg aria-hidden="true"><use href="#gear" /></svg>Ajustes</button>
       <button id="back">Volver a preparar</button>
+      <button class="home">Menú principal</button>
     </div>
   </main>
 
   <aside id="panel">
-    <h1>Minibattles</h1>
+    <header class="top">
+      <button class="home">Menú</button>
+      <h2>Preparación</h2>
+      <button class="gear" aria-label="Ajustes"><svg aria-hidden="true"><use href="#gear" /></svg></button>
+    </header>
     <label class="field">Batalla de ejemplo
       <select id="preset"></select>
-    </label>
-    <label class="field">Detalle de los soldados
-      <select class="level"></select>
     </label>
     <section class="land">
       <label class="field">Tamaño del tablero
@@ -66,20 +83,29 @@
       </details>
     </section>
     <div id="teams"></div>
-    <section class="rules">
-      <label class="check"><input type="checkbox" id="ff" checked /> Daño amigo</label>
-      <label class="field">Empiezan a huir con <output id="fleeOut"></output>
-        <input type="range" id="flee" min="1.2" max="6" step="0.1" value="2" />
-      </label>
-      <details>
-        <summary>Cadencia de tiro</summary>
-        <div id="pauses"></div>
-      </details>
-    </section>
     <footer>
       <button id="random">Colocar al azar</button>
       <button id="start" class="primary">Empezar batalla</button>
     </footer>
+  </aside>
+
+  <aside id="settings" role="dialog" aria-label="Ajustes" hidden>
+    <header class="top">
+      <h2>Ajustes</h2>
+      <button id="closeSettings">Cerrar</button>
+    </header>
+    <label class="field">Detalle de los soldados
+      <select id="level"></select>
+    </label>
+    <label class="check"><input type="checkbox" id="ff" checked /> Daño amigo</label>
+    <label class="field"><span>Empiezan a huir con <output id="fleeOut"></output></span>
+      <input type="range" id="flee" min="1.2" max="6" step="0.1" value="2" />
+    </label>
+    <section>
+      <h3>Cadencia de tiro</h3>
+      <div id="pauses"></div>
+    </section>
+    <button id="defaults">Valores de partida</button>
   </aside>
   <script type="module" src="/src/main.ts"></script>
 </body>

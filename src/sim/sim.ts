@@ -243,6 +243,13 @@ export class Sim {
     this.counts = this.count()
   }
 
+  /** Cambia la cadencia de un arma en plena batalla: lo que le falta a cada soldado para disparar se acorta o alarga en proporción. */
+  retime(id: string, seconds: number) {
+    const w = weaponIndex(id), k = seconds / this.pause(WEAPONS[w])
+    if (k === 1) return
+    this.cfg.pauses = { ...this.cfg.pauses, [id]: seconds }
+    for (let i = 0; i < this.n; i++) if (this.weapon[i] === w) this.cool[i] *= k
+  }
   private pause(w: Weapon) { return this.cfg.pauses?.[w.id] ?? w.cooldown }
 
   rnd(): number {
