@@ -160,6 +160,15 @@ test('R17 la batalla avanza sola con el reloj de verdad, y la pausa la detiene',
   await expect.poll(time).toBeGreaterThan(at)
 })
 
+for (const [name, size, touch, min, max] of [['un ordenador', { width: 1200, height: 800 }, false, 900, 4000], ['un móvil', { width: 390, height: 844 }, true, 50, 300], ['una tableta', { width: 1024, height: 768 }, true, 50, 300]] as const) test.describe(name, () => {
+  test.use({ viewport: size, hasTouch: touch, isMobile: touch })
+  test(`R117 en ${name} caben a la vez entre ${min} y ${max} soldados detallados`, async ({ page }) => {
+    await open(page, { still: true })
+    const crowd = await page.evaluate(() => window.mb.view.crowd)
+    expect(crowd).toBeGreaterThan(min); expect(crowd).toBeLessThan(max)
+  })
+})
+
 test('R67 el detalle elegido en plena batalla sigue puesto al volver a abrir la página', async ({ page }) => {
   await open(page, { still: true })
   await page.click('#start')
