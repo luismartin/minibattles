@@ -2,7 +2,7 @@ import type * as THREE from 'three'
 import { DT, St, type Sim } from '../sim/sim'
 import type { Terrain } from '../sim/terrain'
 import { KNIFE, WEAPONS } from '../sim/weapons'
-import { FACES, GAPING, mood, Mood } from './faces'
+import { dismay, FACES, GAPING, mood, Mood, weariness } from './faces'
 import { EYE, LIPS, MOUTH, TEETH, wardrobe, type Piece, type RGB } from './outfits'
 
 /** Piezas por soldado además del tronco, como mucho: cabeza, brazos, piernas y carcaj; y vestidos, manos, calzado, prendas y cara. */
@@ -88,6 +88,7 @@ export function drawSoldiers(sim: Sim, a: number, T: Terrain, colors: THREE.Colo
     const hit = sim.lunge[i] > 0 ? Math.min(1, sim.lunge[i] + back * 4) : 0
     const duel = sim.mate[i] >= 0 && !flying && !fallen, melee = w.kind === 'melee', full = !bar && near(x, y, z)
     const speed = flying || fallen ? 0 : Math.sqrt(sim.vx[i] ** 2 + sim.vz[i] ** 2), v = Math.min(1, speed / 3)
+    const weary = weariness(sim, i), shaken = dismay(sim, i)
     const step = time * (s === St.Wounded ? 4 : 9) + i
     if (fallen) {
       if (s === St.Dying) { tilt += Math.sin(time * 4 + i) * 0.05; yaw += Math.sin(time * 2.3 + i * 1.7) * 0.09 } // estertor leve
@@ -95,6 +96,10 @@ export function drawSoldiers(sim: Sim, a: number, T: Terrain, colors: THREE.Colo
       if (b) y += Math.abs(Math.sin(b.gait * (b.kind.id === 'horse' ? 0.8 : 0.55))) * 0.14 * v
       else y += Math.abs(Math.cos(step)) * 0.1 * v
       tilt += hit * (duel ? 0.1 : melee ? 0.22 : -0.08)
+      // El asustado se echa atrás y tiembla.
+      if (shaken) { tilt -= shaken * (duel ? 0.1 : 0.2); yaw += shaken * Math.sin(time * 17 + i * 2.3) * 0.16 }
+      // El cansado se encorva y jadea; más aún si está parado.
+      if (weary) tilt += weary * ((duel ? 0.18 : 0.42 - v * 0.14) + Math.sin(time * 5.5 + i * 1.9) * 0.05)
     }
     if (!flying && !T.flat && Math.abs(tilt) > 0.8) { // tumbado: se amolda a la cuesta
       const fx = Math.sin(yaw), fz = Math.cos(yaw)
@@ -156,7 +161,7 @@ export function drawSoldiers(sim: Sim, a: number, T: Terrain, colors: THREE.Colo
       const low = b ? 0 : LEG, top = bar ? TRUNK + HEAD : TRUNK
       block(out.trunk, i, 0, (top - low) / 2, 0, 0, 0, 0.62, top + low, bar ? 0.42 : 0.36)
     }
-    const nod = s === St.Wounded ? 0.35 : 0
+    const nod = s === St.Wounded ? 0.35 : weary * 0.3
     if (wear) tint(wear.skin); else paint(1)
     if (!bar) block(out.limbs, limbs++, 0, TRUNK + HEAD / 2 + 0.01, nod * 0.2, 0, nod, 0.34, HEAD, 0.34)
     if (full && wear) {
@@ -270,6 +275,12 @@ export function drawSoldiers(sim: Sim, a: number, T: Terrain, colors: THREE.Colo
         block(out.held, held++, RIGHT * 0.2, up, 0.22 - kick + c, 0, dip, ww, wh, wl)
         armed = false
       }
+    }
+    // Agotado y sin batirse, baja el arma y apoya la otra mano en la rodilla.
+    if (weary > 0.5 && !duel && !flying && !b && !hit && armed && melee && s === St.Fight && v < 0.4) {
+      const k = (weary - 0.5) * 2
+      rx = RIGHT * 0.36; ry += (0.05 - ry) * k; rz += (0.3 - rz) * k; dip += ((long ? -1.1 : 0.7) - dip) * k
+      if (!sim.shield[i]) { lx = LEFT * 0.2; ly += (-0.12 - ly) * k; lz += (0.34 - lz) * k }
     }
     if (armed) {
       const c = Math.cos(dip) * ahead

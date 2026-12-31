@@ -11,7 +11,7 @@ import { WEAPONS } from '../src/sim/weapons'
 import { LANDS, PRESETS } from '../src/presets'
 import { LIMIT } from '../src/demo'
 import type { View } from '../src/view/scene'
-import { FACES, Mood, mood } from '../src/view/faces'
+import { FACES, Mood, mood, weariness } from '../src/view/faces'
 import { dress } from '../src/view/outfits'
 import { drawBeasts } from '../src/view/beasts'
 import { DRESSED, drawSoldiers, HELD, type Look } from '../src/view/soldiers'
@@ -714,6 +714,45 @@ describe('figuras de los soldados', () => {
     expect(FACES[Mood.Anger].slant).toBeGreaterThan(0); expect(FACES[Mood.Hurt].slant).toBeLessThan(0)
     for (const m of [Mood.Anger, Mood.Hurt, Mood.Dying]) expect(FACES[m].curve).toBeLessThan(0)
     for (const m of [Mood.Thrill, Mood.Joy]) expect(FACES[m].curve).toBeGreaterThan(0)
+  })
+
+  it('R78 el agotado se encorva y jadea con cualquier detalle, baja el arma y se le nota en la cara', () => {
+    for (const look of ['bar', 'figure', 'face'] as const) {
+      const fresh = pair(), spent = pair(); spent.fatigue.fill(1)
+      /** Cuánto se inclina hacia delante, en radianes. */
+      const stoop = (s: Sim) => { const t = draw(s, true, look).trunk; return Math.acos(t[5] / Math.hypot(t[4], t[5], t[6])) }
+      expect(stoop(fresh), look).toBeLessThan(0.01); expect(stoop(spent), look).toBeGreaterThan(0.2)
+      const breath = [0, 0.3, 0.6].map(t => { spent.time = t; return stoop(spent) })
+      expect(Math.max(...breath) - Math.min(...breath), look).toBeGreaterThan(0.02)
+      const mild = pair(); mild.fatigue.fill(0.3) // un poco cansado no se nota
+      expect(draw(mild, true, look).trunk).toEqual(draw(fresh, true, look).trunk)
+    }
+    const s = pair('garrote'), tip = () => { const d = draw(s); return d.box(d.held, 0).max.y }, ready = tip()
+    s.fatigue.fill(1); expect(tip()).toBeLessThan(ready - 0.5)
+    expect(mood(s, 0, 0, 0)).toBe(Mood.Weary)
+    s.mate[0] = 1; expect(mood(s, 0, 0, 0)).toBe(Mood.Weary); expect(mood(s, 0, 1, 0)).toBe(Mood.Shout)
+    s.mate[0] = -1; s.state[0] = St.Flee; expect(mood(s, 0, 0, 0)).toBe(Mood.Fear)
+  })
+
+  it('R78 en una batalla corriente se acaba viendo a muchos cansados, pero no a todos', () => {
+    const line = (team: 0 | 1): Squad => ({ id: team, team, weapon: 'espada', count: 400, rect: team ? { x0: 15, z0: -30, x1: 25, z1: 30 } : { x0: -25, z0: -30, x1: -15, z1: 30 } })
+    const s = new Sim({ squads: [line(0), line(1)], friendlyFire: true, fleeRatio: 2, seed: 1 })
+    while (s.time < 45) s.step()
+    const up = [...Array(s.n).keys()].filter(i => s.state[i] === St.Fight), tired = up.filter(i => weariness(s, i) > 0).length / up.length
+    expect(tired).toBeGreaterThan(0.2); expect(tired).toBeLessThan(0.7)
+  })
+
+  it('R78 el que está a punto de huir se echa atrás y tiembla, con cara de miedo', () => {
+    for (const look of ['bar', 'figure', 'face'] as const) {
+      const s = pair(); s.dread.fill(1)
+      const back = () => { const t = draw(s, true, look).trunk; return t[6] * Math.cos(s.heading[0]) + t[4] * Math.sin(s.heading[0]) }
+      expect(back(), look).toBeLessThan(-0.03)
+      const aim = [0, 0.05, 0.1, 0.15].map(t => { s.time = t; return draw(s, true, look).trunk[0] })
+      expect(Math.max(...aim) - Math.min(...aim), look).toBeGreaterThan(0.003)
+      expect(mood(s, 0, 0, 0)).toBe(Mood.Fear)
+      s.dread.fill(0.2); s.time = 0
+      expect(draw(s, true, look).trunk).toEqual(draw(pair(), true, look).trunk)
+    }
   })
 
   it('R69 las expresiones solo se dibujan de cerca', () => {

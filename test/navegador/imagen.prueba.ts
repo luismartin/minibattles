@@ -156,6 +156,24 @@ test.describe('capturas', () => {
     await matches(page, info, 'caras')
   })
 
+  test('R78 los agotados, junto a los que están frescos', async ({ page }, info) => {
+    await open(page, { still: true })
+    await detail(page, 'vestidos')
+    const arms = ['espada', 'pica', 'garrote', 'arco', 'espada']
+    await pose(page, 'Llanura', arms.flatMap((weapon, k): Troop[] => ([0, 1] as const).map(team => ({ team, weapon, count: 3, x: 0, z: 0, shield: k === 4 }))), { zoom: 11 })
+    await put(page, s => {
+      window.mb.view.yaw = -0.3; window.mb.view.pitch = 0.5; window.mb.view.look.set(0, 0.4, 0.2)
+      s.time = 0.4
+      for (let i = 0; i < s.n; i++) {
+        const row = s.squad[i] >> 1, k = i % 3, team = s.team[i]
+        s.x[i] = s.px[i] = (row - 2) * 2.6 + (team ? 0.6 : -0.6); s.z[i] = s.pz[i] = (k - 1) * 2
+        s.heading[i] = -0.2; s.cool[i] = 9; s.target[i] = -1; s.fatigue[i] = team ? 1 : 0 // un bando agotado y el otro no
+        if (k === 1) s.vz[i] = 2.2
+      }
+    })
+    await matches(page, info, 'cansancio')
+  })
+
   test('R29 jinetes y elefantes, vivos y caídos', async ({ page }, info) => {
     await open(page, { still: true })
     await pose(page, 'Llanura', [

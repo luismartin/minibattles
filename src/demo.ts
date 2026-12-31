@@ -59,15 +59,15 @@ export const KINDS: Kind[] = [
     },
   },
   {
-    name: 'Muro de escudos', size: [260, 800], lands: ['Llanura', 'Colinas', 'Bosque', 'Montaña'], plans: ['frente'], edge: 1.35,
+    name: 'Muro de escudos', size: [260, 800], lands: ['Llanura', 'Colinas', 'Bosque', 'Montaña'], plans: ['frente'], edge: 1.18,
     armies: r => [[{ weapon: 'espada', share: 5, shield: true, tight: true }, { weapon: 'arco', share: 2 }], [{ weapon: 'garrote', share: 3 }, { weapon: 'espada', share: 3 }, { weapon: pick(r, ['arco', 'lanza']), share: 2 }]],
   },
   {
-    name: 'Falange de picas', size: [260, 900], lands: OPEN, plans: ['frente'], edge: .91,
+    name: 'Falange de picas', size: [260, 900], lands: OPEN, plans: ['frente'], edge: 1,
     armies: r => [[{ weapon: 'pica', share: 5 }, { weapon: pick(r, ['lanza', 'arco']), share: 2 }], [{ weapon: 'espada', share: 5, shield: r() < 0.5 }, { weapon: 'espada', share: 1, mount: 'horse', wings: true }]],
   },
   {
-    name: 'Carga de caballería', size: [240, 750], lands: [...OPEN, 'Aldea'], plans: ['frente', 'frente', 'cerco'], gap: [20, 28], edge: 0.84, ring: 0.95,
+    name: 'Carga de caballería', size: [240, 750], lands: [...OPEN, 'Aldea'], plans: ['frente', 'frente', 'cerco'], gap: [20, 28], edge: 0.9, ring: 1.02,
     armies: r => [[{ weapon: pick(r, ['espada', 'espada', 'pica']), share: 6, mount: 'horse' }], [{ weapon: 'pica', share: 3 }, { weapon: 'espada', share: 4, shield: r() < 0.5 }, { weapon: 'arco', share: 2 }]],
   },
   {
@@ -78,19 +78,19 @@ export const KINDS: Kind[] = [
     },
   },
   {
-    name: 'Arqueros a caballo', size: [220, 620], lands: ['Llanura', 'Colinas'], plans: ['frente', 'cerco'], gap: [22, 30], edge: .82,
+    name: 'Arqueros a caballo', size: [220, 620], lands: ['Llanura', 'Colinas'], plans: ['frente', 'cerco'], gap: [22, 30], edge: 0.89,
     armies: () => [[{ weapon: 'arco', share: 4, mount: 'horse' }, { weapon: 'espada', share: 2, mount: 'horse', wings: true }], [{ weapon: 'espada', share: 5, shield: true }, { weapon: 'arco', share: 2 }]],
   },
   {
-    name: 'Elefantes de guerra', size: [200, 650], lands: [...OPEN, 'Bosque'], plans: ['frente'], gap: [18, 26], edge: .55,
+    name: 'Elefantes de guerra', size: [200, 650], lands: [...OPEN, 'Bosque'], plans: ['frente'], gap: [18, 26], edge: 0.46,
     armies: r => [[{ weapon: pick(r, ['arco', 'lanza']), share: 4, mount: 'elephant' }, { weapon: 'espada', share: 3 }], [{ weapon: 'lanza', share: 2 }, { weapon: 'pica', share: 3 }, { weapon: 'espada', share: 2, mount: 'horse', wings: true }]],
   },
   {
-    name: 'Asedio con catapultas', size: [240, 800], lands: ['Aldea', 'Colinas', 'Llanura'], plans: ['frente'], gap: [18, 24], edge: .78,
+    name: 'Asedio con catapultas', size: [240, 800], lands: ['Aldea', 'Colinas', 'Llanura'], plans: ['frente'], gap: [18, 24], edge: 0.76,
     armies: r => [[{ weapon: 'espada', share: 5, shield: r() < 0.5 }, { weapon: 'catapulta', share: 1.5 }, { weapon: 'catapulta-fuego', share: 1.5 }], [{ weapon: 'espada', share: 5 }, { weapon: 'arco', share: 2 }]],
   },
   {
-    name: 'Mosquetes y cañones', size: [180, 560], lands: OPEN, plans: ['frente'], gap: [26, 34], slow: { rifle: 2.6 }, edge: 1.1,
+    name: 'Mosquetes y cañones', size: [180, 560], lands: OPEN, plans: ['frente'], gap: [26, 34], slow: { rifle: 2.6 }, edge: 1.07,
     armies: r => [[{ weapon: 'rifle', share: 5 }, { weapon: 'canon-bala', share: 1.5 }], [{ weapon: 'rifle', share: 3 }, { weapon: 'espada', share: 3, mount: 'horse', wings: r() < 0.6 }, { weapon: 'canon-bala', share: 1 }]],
   },
   {
@@ -108,11 +108,11 @@ export const KINDS: Kind[] = [
     },
   },
   {
-    name: 'Metralletas contra una turba', size: [450, 1100], lands: [...OPEN, 'Aldea'], plans: ['frente', 'cerco'], gap: [20, 30], edge: 0.6, ring: 0.82,
+    name: 'Metralletas contra una turba', size: [450, 1100], lands: [...OPEN, 'Aldea'], plans: ['frente', 'cerco'], gap: [20, 30], edge: 0.65, ring: 0.89,
     armies: r => [[{ weapon: 'punos', share: 4 }, { weapon: 'garrote', share: 3 }], [{ weapon: 'espada', share: 3, shield: true, tight: true }, { weapon: pick(r, ['metralleta', 'rifle']), share: 4 }]],
   },
   {
-    name: 'Emboscada', size: [240, 700], lands: ['Bosque', 'Montaña', 'Pedregal'], plans: ['emboscada'], edge: .725,
+    name: 'Emboscada', size: [240, 700], lands: ['Bosque', 'Montaña', 'Pedregal'], plans: ['emboscada'], edge: 0.92,
     armies: r => [[{ weapon: 'garrote', share: 3 }, { weapon: 'espada', share: 2 }, { weapon: pick(r, ['arco', 'lanza']), share: 1 }], [{ weapon: 'espada', share: 5, shield: true }, { weapon: 'pica', share: 1 }]],
   },
   {
