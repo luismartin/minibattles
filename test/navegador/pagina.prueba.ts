@@ -131,6 +131,15 @@ test('R17 la batalla avanza sola con el reloj de verdad, y la pausa la detiene',
   await expect.poll(time).toBeGreaterThan(at)
 })
 
+test('R67 el detalle elegido en plena batalla sigue puesto al volver a abrir la página', async ({ page }) => {
+  await open(page, { still: true })
+  await page.click('#start')
+  await page.selectOption('#bar .level', 'vestidos')
+  await page.reload()
+  await expect(page.locator('#panel .level')).toHaveValue('vestidos')
+  expect(await page.evaluate(() => window.mb.view.level)).toBe('vestidos')
+})
+
 test('R65 todas las batallas de ejemplo se dibujan y empiezan sin errores', async ({ page }) => {
   await open(page, { still: true })
   for (const o of await page.locator('#preset option').all()) {

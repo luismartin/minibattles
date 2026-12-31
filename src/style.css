@@ -89,5 +89,5 @@ body[data-mode='setup'] #bar { display: none; }
   #score b { font-size: 30px; }
   #hint { width: max-content; max-width: calc(100% - 32px); }
   #bar { width: calc(100% - 24px); flex-wrap: wrap; justify-content: center; }
-  #result { bottom: 126px; width: max-content; max-width: calc(100% - 32px); }
+  #result { bottom: 180px; width: max-content; max-width: calc(100% - 32px); }
 }

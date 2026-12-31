@@ -15,7 +15,7 @@ export interface Sabotage {
 
 const SIM = 'src/sim/sim.ts', LAND = 'src/sim/terrain.ts', ARMS = 'src/sim/weapons.ts', MOUNT = 'src/sim/mounts.ts', RANKS = 'src/sim/formation.ts'
 const BOARD = 'src/sim/board.ts', MAIN = 'src/main.ts', PRE = 'src/presets.ts', CSS = 'src/style.css'
-const VIEW = 'src/view/scene.ts', MEN = 'src/view/soldiers.ts', SCAPE = 'src/view/land.ts', HAND = 'src/view/controls.ts', ANIMAL = 'src/view/beasts.ts'
+const VIEW = 'src/view/scene.ts', MEN = 'src/view/soldiers.ts', SCAPE = 'src/view/land.ts', HAND = 'src/view/controls.ts', ANIMAL = 'src/view/beasts.ts', OUTFIT = 'src/view/outfits.ts', FACE = 'src/view/faces.ts'
 
 const LIST: [rule: string, what: string, file: string, find: string, into: string][] = [
   // Tablero
@@ -171,8 +171,8 @@ const LIST: [rule: string, what: string, file: string, find: string, into: strin
   ['R54', 'quien acechaba y es descubierto no sale a luchar', SIM, 'const found = gap > 7 && this.time < this.lurk[i] && !this.lie(i, pace * 1.3)', 'const found = this.time < 0; this.lie(i, pace * 1.3)'],
 
   // Vista y rendimiento
-  ['R37', 'se puede acercar sin límite', VIEW, 'Math.min(7 * this.scale, z)', 'z'],
-  ['R37', 'se puede alejar sin límite', VIEW, 'this.zoom = Math.max(0.9, Math.min(7', 'this.zoom = Math.max(0.01, Math.min(7'],
+  ['R37', 'se puede acercar sin límite', VIEW, 'Math.min(this.closest(), z)', 'z'],
+  ['R37', 'se puede alejar sin límite', VIEW, 'this.zoom = Math.max(0.9,', 'this.zoom = Math.max(0.01,'],
   ['R37', 'la rueda va al revés', HAND, 'Math.exp(-Math.max(-200', 'Math.exp(Math.max(-200'],
   ['R38', 'arrastrar no gira', VIEW, 'this.yaw += yaw\n', ''],
   ['R42', 'al empezar no se encuadra a los ejércitos', MAIN, "setMode('battle'); fit() }", "setMode('battle') }"],
@@ -181,16 +181,29 @@ const LIST: [rule: string, what: string, file: string, find: string, into: strin
   ['R43', 'al cambiar la ventana no se reajusta', VIEW, 'this.follow?.()', ''],
   ['R43', 'el reajuste pisa la cámara del usuario', VIEW, 'this.goal = this.follow = null\n    this.yaw += yaw', 'this.goal = null\n    this.yaw += yaw'],
   ['R43', 'el lienzo no ocupa todo el escenario', VIEW, 'this.renderer.setSize(w, h)', 'this.renderer.setSize(w, h / 2)'],
-  ['R66', 'los soldados no tienen brazos', MEN, 'limb(out.limbs, limbs++, LEFT * 0.33, SHOULDER, 0, lx, ly, lz, 0.16, ARM)', ''],
+  ['R66', 'los soldados no tienen brazos', MEN, 'limb(out.limbs, limbs++, hx, SHOULDER, 0, tx, ty, tz, 0.16, ARM); continue', 'continue'],
   ['R66', 'el torso es gris', MEN, 'out.trunkColor[o] = r; out.trunkColor[o + 1] = g; out.trunkColor[o + 2] = bl', 'out.trunkColor[o] = out.trunkColor[o + 1] = out.trunkColor[o + 2] = 0.4'],
   ['R66', 'andan sin mover las piernas', MEN, 'fy = -Math.cos(swing) * LEG; fz = Math.sin(swing) * LEG', ''],
   ['R66', 'el arma no se dibuja', VIEW, 'this.commit(arms, n.held)', 'this.commit(arms, 0)'],
   ['R66', 'los brazos se pintan de negro', VIEW, 'limbsColor: array(limbs.instanceColor)', 'limbsColor: new Float32Array(MAX_UNITS * LIMBS * 3)'],
   ['R66', 'en el duelo el arma apunta hacia un lado', MEN, 'aim = side * (0.7 ', 'aim = side * (2 '],
   ['R66', 'todos andan con la cabeza agachada', MEN, 'const nod = s === St.Wounded ? 0.35 : 0', 'const nod = 1'],
-  ['R66', 'el brazo del arma cuelga', MEN, 'RIGHT * 0.33, SHOULDER, 0, rx, ry, rz', 'RIGHT * 0.33, SHOULDER, 0, rx, -0.5, 0'],
+  ['R66', 'el brazo del arma cuelga', MEN, 'ty = side < 0 ? ry : ly', 'ty = side < 0 ? -0.5 : ly'],
   ['R29', 'el jinete lleva las piernas hacia delante', MEN, 'fx = side * 0.42; fz = 0.22', 'fx = side * 0.1; fz = 0.6'],
   ['R05', 'un edificio a medio romper se dibuja entero', SCAPE, 'if (p.broken) {', 'if (false) {'],
+  ['R37', 'vestidos no deja acercarse más', VIEW, "this.level === 'vestidos' ? 14 : 7", '7'],
+  ['R67', 'el detalle no se recuerda', MAIN, "localStorage.setItem('detalle', s.value)", ''],
+  ['R67', 'elegir el detalle no cambia el dibujo', MAIN, 'view.setLevel(l)\n', ''],
+  ['R67', 'el nivel sencillo sigue dibujando figuras', VIEW, "? 'bar' :", "? 'figure' :"],
+  ['R67', 'la barra es más baja que la figura', MEN, 'top = bar ? TRUNK + HEAD : TRUNK', 'top = TRUNK'],
+  ['R68', 'la cabeza es del color del bando', MEN, 'if (wear) tint(wear.skin); else paint(1)', 'paint(1)'],
+  ['R68', 'todos visten como campesinos', OUTFIT, 'dress(sim.cfg.squads[sim.squad[i]].weapon, i)', "dress('punos', i)"],
+  ['R68', 'todos los de una tropa visten igual', OUTFIT, 'sim.squad[i]].weapon, i)', 'sim.squad[i]].weapon, 1)'],
+  ['R68', 'no llevan nada en la cabeza', MEN, 'const many = close ? wear.head.length : wear.bold', 'const many = 0'],
+  ['R68', 'el torso no es del color del bando', MEN, 'out.trunkColor[o] = r; out.trunkColor[o + 1] = g; out.trunkColor[o + 2] = bl\n', 'if (outfits) out.trunkColor[o] = out.trunkColor[o + 1] = out.trunkColor[o + 2] = 0.3; else { out.trunkColor[o] = r; out.trunkColor[o + 1] = g; out.trunkColor[o + 2] = bl }\n'],
+  ['R69', 'todos ponen siempre la misma cara', MEN, 'moods ? moods(i) : mood(sim, i, hit, speed)', 'moods ? moods(i) : Mood.Calm'],
+  ['R69', 'el que huye no pone cara de miedo', FACE, 'if (s === St.Flee && !sim.cornered[i]) return Mood.Fear', ''],
+  ['R69', 'no se les dibuja la boca', MEN, 'if (!f.open || f.curve) for', 'if (false) for'],
   ['R39', 'de lejos también llevan todo el detalle', VIEW, 'if (this.host.clientHeight / h < DETAIL) return () => false', ''],
   ['R39', 'cada soldado mira a todo el tablero', SIM, 'for (let r = Math.max(0, r0 - 1); r <= Math.min(ROWS - 1, r0 + 1); r++)\n      for (let c = Math.max(0, c0 - 1); c <= Math.min(COLS - 1, c0 + 1); c++)', 'for (let r = 0; r < ROWS; r++)\n      for (let c = 0; c < COLS; c++)'],
 ]

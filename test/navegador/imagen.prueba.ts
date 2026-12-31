@@ -105,6 +105,57 @@ test.describe('capturas', () => {
     await matches(page, info, 'gestos')
   })
 
+  test('R67 los mismos soldados con el detalle sencillo son barras', async ({ page }, info) => {
+    await open(page, { still: true })
+    await page.selectOption('#panel .level', 'sencillo')
+    await pose(page, 'Llanura', [
+      { team: 0, weapon: 'espada', count: 8, x: -4, z: 0, shield: true }, { team: 1, weapon: 'pica', count: 8, x: 0, z: 0 },
+      { team: 0, weapon: 'arco', count: 4, x: 5, z: 0, mount: 'horse' },
+    ], { zoom: 7 })
+    await matches(page, info, 'sencillo')
+  })
+
+  test('R68 la ropa de cada época, de frente', async ({ page }, info) => {
+    await open(page, { still: true })
+    await page.selectOption('#panel .level', 'vestidos')
+    const eras = [['punos', 'garrote'], ['espada', 'pica', 'lanza', 'arco'], ['canon-bala'], ['rifle', 'canon-granada'], ['metralleta', 'bazooka', 'granada']]
+    // Cuatro de cada arma, para que se vea la variedad.
+    await pose(page, 'Llanura', eras.flat().flatMap((weapon, k): Troop[] => [{ team: (k % 2) as 0 | 1, weapon, count: 4, x: 0, z: 0 }]), { zoom: 7.5 })
+    await put(page, s => {
+      window.mb.view.yaw = -0.15; window.mb.view.pitch = 0.5
+      const seen: Record<string, number> = {}, order: number[] = []
+      for (let i = 0; i < s.n; i++) {
+        const w = s.weapon[i]
+        if (!order.includes(w)) order.push(w)
+        order.sort((a, b) => a - b)
+        const k = (seen[w] = (seen[w] ?? -1) + 1)
+        s.z[i] = s.pz[i] = k * 1.7; s.vx[i] = s.vz[i] = 0; s.heading[i] = -0.25; s.cool[i] = 9
+      }
+      for (let i = 0; i < s.n; i++) s.x[i] = s.px[i] = (order.indexOf(s.weapon[i]) - (order.length - 1) / 2) * 1.5
+      window.mb.view.look.set(0, 0, 1.5); s.time = 1
+    })
+    await matches(page, info, 'ropa')
+  })
+
+  test('R69 la cara de cada uno según lo que le pasa', async ({ page }, info) => {
+    await open(page, { still: true })
+    await page.selectOption('#panel .level', 'vestidos')
+    await pose(page, 'Llanura', [{ team: 0, weapon: 'garrote', count: 1, x: 0, z: 0 }, { team: 1, weapon: 'garrote', count: 8, x: 0, z: 0 }, { team: 1, weapon: 'rifle', count: 1, x: 0, z: 0 }], { zoom: 14 })
+    await put(page, s => {
+      window.mb.view.yaw = -0.2; window.mb.view.pitch = 0.5; window.mb.view.look.set(0, 0.4, 1)
+      window.mb.view.zoom = 22 // más cerca de lo que deja el juego: las caras son pequeñas
+      s.time = 0.5
+      for (let i = 0; i < s.n; i++) { s.x[i] = s.px[i] = (i % 5 - 2) * 1.4; s.z[i] = s.pz[i] = i > 4 ? 2.6 : 0; s.heading[i] = -0.2; s.cool[i] = 9; s.target[i] = -1 }
+      s.winner = 0 // el 0, alegre; el 1, tranquilo
+      s.mate[2] = 1; s.mate[3] = 1; s.lunge[3] = 0.6 // ira, y ira al golpear
+      s.vz[5] = 4 // adrenalina
+      s.state[4] = 1; s.state[6] = 2; s.state[7] = 3; s.state[8] = 4 // miedo, dolor, agonía y muerte
+      s.tilt[7] = s.ptilt[7] = s.tilt[8] = s.ptilt[8] = -Math.PI / 2
+      s.target[9] = 0 // apunta
+    })
+    await matches(page, info, 'caras')
+  })
+
   test('R29 jinetes y elefantes, vivos y caídos', async ({ page }, info) => {
     await open(page, { still: true })
     await pose(page, 'Llanura', [

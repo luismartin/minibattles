@@ -11,6 +11,7 @@ Es un prototipo con [Three.js](https://threejs.org) y TypeScript. Si convence, l
 - **Ejércitos:** hasta 2000 soldados por bando, a pie, a caballo o en elefante, con armas que van de los puños a las catapultas y tres clases de cañón, y escudo para quien tenga una mano libre. La infantería lucha en orden abierto o en formación cerrada. Se colocan dibujando un rectángulo o al azar.
 - **Terreno:** relieve, bosques, rocas, aldeas y caminos dibujados a mano, en tres tamaños de tablero.
 - **Reglas:** daño amigo, cuándo empieza a huir un ejército y cadencia de cada arma a distancia.
+- **Soldados:** tres niveles de detalle, de una barra a figuras vestidas según la época de su arma y con expresión en la cara.
 - **Batalla:** pausa, velocidad de ¼× a 4×, encuadre de los ejércitos y pantalla completa.
 
 | Gesto | Efecto |
@@ -56,10 +57,11 @@ Están en [REGLAS.md](REGLAS.md), cada una con sus pruebas. Una regla nueva se a
   - `formation.ts`: reparto de las tropas.
 - `src/view/`: dibujo con Three.js, cámara y controles.
   - `soldiers.ts`: las figuras y sus gestos, sacados de lo que pasa en la simulación.
+  - `outfits.ts` y `faces.ts`: la ropa de cada época y las expresiones. Se ven todas juntas en http://localhost:5188/muestra.html, que no se publica.
 - `src/main.ts`: editor y bucle principal.
 - `test/`: pruebas de la simulación, de la interfaz y del rendimiento.
   - `navegador/`: pruebas en un Chrome de verdad, con sus capturas.
   - `sabotajes.ts`: las averías que provoca `npm run romper`.
-- `tools/`: el medidor de equilibrio y las órdenes `capturas` y `romper`.
+- `tools/`: el medidor de equilibrio, el muestrario de soldados y las órdenes `capturas` y `romper`.
 
 La simulación avanza a paso fijo de 1/30 s y el dibujo interpola entre pasos. 1 unidad = 1 metro. Los alcances están comprimidos para caber en el tablero normal, de 120 × 90 m.

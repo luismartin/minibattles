@@ -10,7 +10,9 @@ import { FLAT, Terrain } from '../src/sim/terrain'
 import { WEAPONS } from '../src/sim/weapons'
 import { LANDS, PRESETS } from '../src/presets'
 import type { View } from '../src/view/scene'
-import { drawSoldiers, HELD, LIMBS } from '../src/view/soldiers'
+import { FACES, Mood, mood } from '../src/view/faces'
+import { dress } from '../src/view/outfits'
+import { DRESSED, drawSoldiers, HELD, type Look } from '../src/view/soldiers'
 
 // La aplicación de verdad, salvo la tarjeta gráfica.
 vi.mock('three', async original => {
@@ -265,6 +267,14 @@ describe('interfaz', () => {
     const far = mb.view.zoom
     expect(near).toBeGreaterThan(3); expect(near).toBeLessThan(10)
     expect(far).toBeGreaterThan(0.7); expect(far).toBeLessThanOrEqual(1)
+    // Vestidos deja acercarse el doble; al volver a las figuras, la cámara retrocede a su tope.
+    const level = all<HTMLSelectElement>('select.level')[0]
+    set(level, 'vestidos')
+    for (let i = 0; i < 100; i++) wheel(-200)
+    expect(mb.view.zoom).toBeCloseTo(near * 2, 5)
+    set(level, 'figuras')
+    expect(mb.view.zoom).toBeCloseTo(near, 5)
+    for (let i = 0; i < 100; i++) wheel(200)
     pointer('pointerdown', 500, 400, 1); pointer('pointerdown', 600, 400, 2)
     pointer('pointermove', 700, 400, 2)
     expect(mb.view.zoom).toBeCloseTo(far * 2, 1)
@@ -408,10 +418,10 @@ describe('figuras de los soldados', () => {
     const squads: Squad[] = ([0, 1] as const).map(t => ({ id: t, team: t, weapon, count: 1, rect: { x0: t * 10 - 5, x1: t * 10 - 5, z0: 0, z1: 0 }, ...extra }))
     return new Sim({ squads, terrain: new Terrain(FLAT), friendlyFire: false, fleeRatio: 3, seed: 1 })
   }
-  const draw = (sim: Sim, near = true) => {
+  const draw = (sim: Sim, near = true, look: Look = 'figure') => {
     const f = (k: number) => new Float32Array(sim.n * k)
-    const out = { trunk: f(16), trunkColor: f(3), limbs: f(16 * LIMBS), limbsColor: f(3 * LIMBS), held: f(16 * HELD), shields: f(16), shieldsColor: f(3) }
-    const n = drawSoldiers(sim, 1, sim.terrain, team, () => near, out, sim.n)
+    const out = { trunk: f(16), trunkColor: f(3), limbs: f(16 * DRESSED), limbsColor: f(3 * DRESSED), held: f(16 * HELD), shields: f(16), shieldsColor: f(3) }
+    const n = drawSoldiers(sim, 1, sim.terrain, team, () => near, out, sim.n, look)
     const box = (m: Float32Array, i: number) => new THREE.Box3(new THREE.Vector3(-0.5, -0.5, -0.5), new THREE.Vector3(0.5, 0.5, 0.5)).applyMatrix4(new THREE.Matrix4().fromArray(m, i * 16))
     // Piezas por soldado con detalle: pierna derecha, pierna izquierda, cabeza, brazo derecho y brazo izquierdo.
     const each = n.limbs / sim.n, parts = (i: number) => Array.from({ length: each }, (_, k) => box(out.limbs, i * each + k))
@@ -493,13 +503,98 @@ describe('figuras de los soldados', () => {
     expect(close).toBeGreaterThan(n); expect(close).toBeLessThan(all * 0.6)
   })
 
-  it('R17 R66 dibujar no cambia la batalla', () => {
+  it('R17 R66 R67 dibujar, con el detalle que sea, no cambia la batalla', () => {
     const run = (look: boolean) => {
       const squads: Squad[] = ([0, 1] as const).map(t => ({ id: t, team: t, weapon: t ? 'espada' : 'arco', count: 60, rect: { x0: t * 24 - 14, x1: t * 24 - 10, z0: -12, z1: 12 } }))
       const s = new Sim({ squads, terrain: new Terrain(FLAT), friendlyFire: true, fleeRatio: 3, seed: 7 })
-      for (let k = 0; k < 600; k++) { s.step(); if (look) draw(s, k % 2 === 0) }
+      for (let k = 0; k < 600; k++) { s.step(); if (look) draw(s, k % 2 === 0, (['bar', 'figure', 'plain', 'full', 'face'] as const)[k % 5]) }
       return [s.counts, [...s.x], [...s.hp], [...s.tilt]]
     }
     expect(run(true)).toEqual(run(false))
+  })
+
+  it('R67 el detalle se elige en el panel y en plena batalla, a la vez en los dos sitios, y se recuerda', () => {
+    const [bar, panel] = all<HTMLSelectElement>('select.level')
+    expect(bar.closest('#bar')).toBeTruthy(); expect(panel.closest('#panel')).toBeTruthy()
+    expect([...panel.options].map(o => o.textContent)).toEqual(['Sencillo', 'Figuras', 'Vestidos'])
+    expect(panel.value).toBe('figuras')
+    mb.view.look.set(0, 0, 0); mb.view.setZoom(1.5)
+    const pieces = (s: HTMLSelectElement, v: string) => { set(s, v); tick(16); expect([bar.value, panel.value]).toEqual([v, v]); expect(localStorage.getItem('detalle')).toBe(v); return mesh('limbs').count }
+    const plain = pieces(panel, 'figuras')
+    $('start').click()
+    const sim = mb.sim
+    expect(pieces(bar, 'sencillo')).toBe(0)
+    expect(mesh('bodies').count).toBe(sim.n)
+    expect(mb.sim).toBe(sim) // la batalla sigue siendo la misma
+    $('back').click(); (mb.view as unknown as { goal: null }).goal = null
+    mb.view.look.set(0, 0, 0); mb.view.setZoom(1.5)
+    expect(pieces(bar, 'vestidos')).toBeGreaterThan(plain * 1.3)
+    pieces(bar, 'figuras')
+  })
+
+  it('R67 la barra mide lo mismo que la figura', () => {
+    const { min, max } = draw(pair(), true, 'bar').box(draw(pair(), true, 'bar').trunk, 0)
+    expect(min.y).toBeCloseTo(0, 1); expect(max.y).toBeCloseTo(1.8, 1)
+  })
+
+  it('R68 el torso es del color del bando y la cabeza, de piel', () => {
+    const d = draw(pair(), true, 'face')
+    for (let i = 0; i < 2; i++) {
+      expect([...d.trunkColor.slice(i * 3, i * 3 + 3)].map(v => +v.toFixed(3))).toEqual([team[i].r, team[i].g, team[i].b])
+      const far = draw(pair(), false, 'plain'), skin = dress('espada', i).skin
+      skin.forEach((v, k) => expect(far.limbsColor[i * 3 + k]).toBeCloseTo(v, 5))
+    }
+  })
+
+  it('R68 cada época tiene su ropa, y dentro de una tropa hay variedad', () => {
+    const kinds = (w: string) => Array.from({ length: 60 }, (_, k) => dress(w, k))
+    const boots = (w: string) => JSON.stringify([kinds(w)[0].boot, kinds(w)[0].body])
+    expect(new Set(['garrote', 'espada', 'canon-bala', 'rifle', 'metralleta'].map(boots)).size).toBe(5)
+    for (const w of WEAPONS) {
+      const o = kinds(w.id)
+      expect(new Set(o.map(v => v.skin)).size, w.id).toBeGreaterThan(3)
+      expect(new Set(o.map(v => JSON.stringify(v.head))).size, w.id).toBeGreaterThan(3)
+      expect(dress(w.id, 7)).toEqual(dress(w.id, 7))
+    }
+  })
+
+  it('R68 quien saca el cuchillo no se cambia de ropa, aunque se vista a media batalla', () => {
+    const before = draw(pair('arco'), false, 'plain'), s = pair('arco')
+    s.weapon.fill(WEAPONS.findIndex(w => w.id === 'cuchillo'))
+    const legs = (sim: Sim) => [...draw(sim, true, 'plain').limbsColor.slice(0, 12)]
+    expect(legs(s)).toEqual(legs(pair('arco')))
+    expect(draw(s, false, 'plain').limbsColor).toEqual(before.limbsColor)
+  })
+
+  it('R39 R68 ningún soldado vestido pasa de las piezas previstas', () => {
+    const face = Math.max(...Object.values(FACES).map(f => 4 + (f.stare ? 2 : 0) + (f.open ? 1 + (f.teeth ? 1 : 0) + (f.curve ? 2 : 0) : 2)))
+    for (const w of WEAPONS) for (let k = 0; k < 2000; k++) {
+      const o = dress(w.id, k)
+      // Piernas con pie, cabeza y brazos con mano; aparte, prendas, cara y carcaj.
+      expect(6 + 1 + 4 + o.head.length + o.body.length + face + (w.id === 'arco' ? 1 : 0)).toBeLessThanOrEqual(DRESSED)
+    }
+  })
+
+  it('R69 la cara dice lo que le pasa a cada uno', () => {
+    const s = pair(), of = (hit = 0, speed = 0) => mood(s, 0, hit, speed)
+    expect(of()).toBe(Mood.Calm)
+    expect(of(0, 4)).toBe(Mood.Thrill)
+    s.mate[0] = 1; expect(of()).toBe(Mood.Anger); expect(of(1)).toBe(Mood.Shout)
+    s.mate[0] = -1; s.state[0] = St.Flee; expect(of()).toBe(Mood.Fear)
+    s.cornered[0] = 1; expect(of()).toBe(Mood.Anger)
+    s.cornered[0] = 0; s.state[0] = St.Wounded; expect(of()).toBe(Mood.Hurt)
+    s.state[0] = St.Dying; expect(of()).toBe(Mood.Dying)
+    s.state[0] = St.Dead; expect(of()).toBe(Mood.Dead)
+    s.state[0] = St.Fight; s.winner = 0; expect(of()).toBe(Mood.Joy)
+    const a = pair('arco'); a.target[0] = 1; expect(mood(a, 0, 0, 0)).toBe(Mood.Focus)
+    // Ira hacia dentro, dolor hacia fuera, y la boca hacia abajo salvo con adrenalina o alegría.
+    expect(FACES[Mood.Anger].slant).toBeGreaterThan(0); expect(FACES[Mood.Hurt].slant).toBeLessThan(0)
+    for (const m of [Mood.Anger, Mood.Hurt, Mood.Dying]) expect(FACES[m].curve).toBeLessThan(0)
+    for (const m of [Mood.Thrill, Mood.Joy]) expect(FACES[m].curve).toBeGreaterThan(0)
+  })
+
+  it('R69 las expresiones solo se dibujan de cerca', () => {
+    const count = (look: Look) => draw(pair(), true, look).n.limbs
+    expect(count('face')).toBeGreaterThan(count('full')); expect(count('full')).toBeGreaterThan(count('plain'))
   })
 })
