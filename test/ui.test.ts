@@ -314,6 +314,23 @@ describe('interfaz', () => {
     expect(Math.abs(mb.view.yaw - y)).toBeGreaterThan(0.5)
   })
 
+  it('R38 al girar dos dedos, el tablero gira con ellos, no al revés', () => {
+    /** Ángulo en pantalla de una línea del tablero, vista desde el centro. */
+    const angle = (x: number, z: number) => {
+      mb.view.updateCamera()
+      const p = new THREE.Vector3(x, 0, z).project(mb.view.camera), o = new THREE.Vector3().project(mb.view.camera)
+      return Math.atan2(-(p.y - o.y) * H, (p.x - o.x) * W)
+    }
+    for (const turn of [0.4, -0.4]) {
+      const before = angle(20, 0), at = (a: number): [number, number] => [600 + 100 * Math.cos(a), 400 + 100 * Math.sin(a)]
+      pointer('pointerdown', 600, 400, 1); pointer('pointerdown', ...at(0), 2)
+      for (let k = 1; k <= 4; k++) pointer('pointermove', ...at((turn * k) / 4), 2)
+      pointer('pointerup', 600, 400, 1); pointer('pointerup', ...at(turn), 2)
+      const d = angle(20, 0) - before, moved = Math.atan2(Math.sin(d), Math.cos(d))
+      expect(moved * Math.sign(turn)).toBeGreaterThan(0.15)
+    }
+  })
+
   it('R22 los moribundos se agitan un poco; los muertos, nada', () => {
     const s = mb.sim, m = mesh('bodies')
     $('start').click()

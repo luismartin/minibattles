@@ -60,7 +60,7 @@ export class Controls {
       const d0 = Math.hypot(p.x - q.x, p.y - q.y), d1 = Math.hypot(e.clientX - q.x, e.clientY - q.y)
       const a0 = Math.atan2(p.y - q.y, p.x - q.x), a1 = Math.atan2(e.clientY - q.y, e.clientX - q.x)
       if (d0 > 10) v.setZoom((v.zoom * d1) / d0)
-      v.yaw -= Math.atan2(Math.sin(a1 - a0), Math.cos(a1 - a0))
+      v.yaw += Math.atan2(Math.sin(a1 - a0), Math.cos(a1 - a0))
       v.pan(dx / 2, dy / 2)
     } else if (this.from && this.onDraw) this.onDraw(this.rect(e), false)
     else if (this.trail && this.onPath) {
