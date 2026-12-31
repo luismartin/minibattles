@@ -4,7 +4,7 @@
  */
 import { ARMOR } from './armor'
 import { BOARD, CELL, COLS, HALF_X, HALF_Z, ROWS } from './board'
-import { armorOf, canLead, formation, gapOf, isTight, leaders, type Squad } from './formation'
+import { armorOf, canLead, canRide, formation, gapOf, isTight, leaders, type Squad } from './formation'
 import { MOUNTS, type Beast } from './mounts'
 import { Tactic, Tactics } from './tactics'
 import { cross, FLAT, inside, LOOKAHEAD, rayHit, settle, Terrain, tIn, type Prop, topAt } from './terrain'
@@ -86,11 +86,18 @@ const ALARM = 0.16
 const PANIC = 4
 /** Segundos que pesa en el ánimo la caída de un compañero. */
 const GRIEF = 14
-/** Mando: hasta dónde llega la voz de un oficial o se ve un estandarte, y cuánto quitan entre los dos al miedo y a las ganas de huir. */
-const VOICE = 20
+/** Mando: hasta dónde se oye a un oficial o se ve un estandarte, y al oficial a caballo; cuánto quitan entre los dos al miedo y a las ganas de huir, y qué parte pone cada uno. */
+const VOICE = 20, HIGH = 28
 const STEADY = 0.5
-/** Lo que asusta a su tropa la caída de un oficial o de un estandarte. */
-const LOSS = 0.45
+const HEART = [0, 0.7, 0.3]
+/** Lo que asusta a su tropa la caída de un oficial, y la de un estandarte. */
+const LOSS = [0, 0.55, 0.3]
+/** Sin oficial: con qué probabilidad por segundo deja su sitio quien lucha o se asusta en formación cerrada, cuánto más o menos deprisa marcha cada uno, y cuánto antes se deshace la tropa. */
+const STRAY = { rate: 0.07, pace: 0.08, early: 12 }
+/** El oficial a caballo de una tropa de infantería: metros que guarda por detrás del centro de los suyos. */
+const BEHIND = 3
+/** Persecución: cuántas veces han de superar a los que quedan para no ir todos detrás; quiénes van por cercanía, a pie y a caballo, en metros; y cuántos se encargan de cada uno, estén donde estén. */
+const HUNT = { odds: 4, most: 200, foot: 12, mount: 26, each: 3 }
 /** Fuego de supresión: a qué distancia de una bala o de una bala de cañón se agacha uno, en metros; cuánto más allá de su radio, una explosión; segundos en recobrarse, y lo que frena y encoge a quien está del todo agachado. */
 const NEARMISS = 1.8
 const SHOCK = 2.2
@@ -227,9 +234,18 @@ export class Sim {
   private readonly bcols = Math.ceil(COLS / BLOCK)
   private readonly bhead = [0, 1].map(() => new Int32Array(this.bcols * Math.ceil(ROWS / BLOCK)))
   private readonly bnext: Int32Array
-  /** Oficial (1), portaestandarte (2) o soldado raso (0); y cuánto lo sostienen los que ve: 0,5 por un oficial y otro tanto por un estandarte. */
   readonly tactics: Tactics
-  readonly rank: Uint8Array; readonly led: Float32Array
+  /** Oficial (1), portaestandarte (2) o soldado raso (0); cuánto lo animan los que ve, de 0 a 1; y si tiene a un oficial a la vista, que es quien mantiene la formación. */
+  readonly rank: Uint8Array; readonly led: Float32Array; readonly ordered: Uint8Array
+  /** Ha dejado su sitio en la formación cerrada, por falta de un oficial. */
+  readonly stray: Uint8Array
+  /** Oficial a caballo de una tropa de infantería. */
+  readonly guide: Uint8Array
+  /** Centro de cada tropa con oficial a caballo, y cuántos siguen en ella. */
+  private readonly hub: { x: number; z: number; n: number }[] = []
+  /** Bandos que ya solo tienen que dar caza a unos pocos, y a quién persigue cada soldado encargado de ello, o -1. */
+  readonly hunting = [false, false]
+  readonly prey: Int32Array
   /** Armadura de cada uno, como posición en `ARMOR`. */
   readonly armor: Uint8Array
   /** Hasta qué punto lo tiene agachado el fuego enemigo, le dé o no: de 0 a 1. */
@@ -265,7 +281,7 @@ export class Sim {
     this.spotter = new Int32Array(n).fill(-1); this.shifts = new Uint8Array(n); this.wary = f()
     this.mate = new Int32Array(n).fill(-1); this.second = new Int32Array(n).fill(-1); this.crowd = new Uint8Array(n)
     this.guard = f().fill(1); this.beat = f(); this.idle = f(); this.bout = new Uint8Array(n); this.open = new Uint8Array(n); this.queue = new Uint8Array(n); this.shield = new Uint8Array(n)
-    this.fatigue = f(); this.dread = f(); this.rank = new Uint8Array(n); this.led = f(); this.pinned = f(); this.armor = new Uint8Array(n)
+    this.fatigue = f(); this.dread = f(); this.rank = new Uint8Array(n); this.led = f(); this.ordered = new Uint8Array(n); this.stray = new Uint8Array(n); this.guide = new Uint8Array(n); this.prey = new Int32Array(n).fill(-1); this.pinned = f(); this.armor = new Uint8Array(n)
     this.quarry = new Int32Array(n).fill(-1)
     this.errand = new Int32Array(n).fill(-1); this.waited = new Float32Array(n)
     this.tight = new Uint8Array(n); this.veer = new Int8Array(n)
@@ -279,11 +295,12 @@ export class Sim {
     for (const [k, q] of cfg.squads.entries()) {
       const w = weaponIndex(q.weapon), spots = formation(q.rect, q.count, gapOf(q))
       // Una pieza de artillería no se puede llevar a cuestas.
-      const m = !q.mount || q.mount === 'foot' || WEAPONS[w].engine ? null : MOUNTS[q.mount]
-      settle(spots, this.terrain, taken, m ? m.radius + (m.id === 'elephant' ? 0.4 : 0.1) : 0.5)
+      const ride = !q.mount || q.mount === 'foot' || WEAPONS[w].engine ? null : MOUNTS[q.mount]
+      settle(spots, this.terrain, taken, ride ? ride.radius + (ride.id === 'elephant' ? 0.4 : 0.1) : 0.5)
       this.first.push(i)
-      const chiefs = q.lead && canLead(q) ? leaders(spots) : [], from = i
+      const chiefs = q.lead && canLead(q) ? leaders(spots) : [], from = i, rides = chiefs.length && canRide(q) ? from + chiefs[chiefs.length >> 1][0] : -1
       for (const p of spots) {
+        const m = i === rides ? MOUNTS.horse : ride
         this.x[i] = this.px[i] = p.x; this.z[i] = this.pz[i] = p.z
         const ground = this.terrain.height(p.x, p.z)
         if (m) {
@@ -304,6 +321,7 @@ export class Sim {
         cx[q.team] += p.x; cz[q.team] += p.z; cn[q.team]++
         i++
       }
+      if (rides >= 0) { this.guide[rides] = 1; this.mount[rides]!.pale = true; this.weapon[rides] = weaponIndex('espada'); this.shield[rides] = 0 } // al frente de los suyos, con la espada
       for (const [o, b] of chiefs) for (const [k, r] of [[from + o, 1], [from + b, 2]]) { this.rank[k] = r; this.brave[k] = 2; this.chiefs.push({ i: k, up: true }) }
     }
     for (let k = 0; k < n; k++) {
@@ -367,7 +385,7 @@ export class Sim {
     this.px.set(this.x); this.py.set(this.y); this.pz.set(this.z); this.ptilt.set(this.tilt)
     this.time += DT; this.tick++
     this.buildGrid()
-    if (this.tick % 15 === 0) { this.countGuests(); this.findFray(); this.relieve() }
+    if (this.tick % 15 === 0) { this.countGuests(); this.findFray(); this.relieve(); this.hunt(); this.muster() }
     if (this.tick % 10 === 1) this.pacing()
     this.tactics.step(DT)
     if (this.winner < 0) { this.morale(); if (this.tick % 10 === 5) this.spread(10 * DT) }
@@ -420,21 +438,24 @@ export class Sim {
     this.state[i] = St.Flee; this.timer[i] = 0
   }
 
-  /** Recorre a los de la tropa de un jefe que lo oyen o lo ven, también a los que huyen. */
+  /** Recorre a los de la tropa de un jefe que lo oyen o lo ven, también a los que huyen. A caballo se lo ve desde más lejos. */
   private troop(i: number, fn: (j: number) => void) {
-    const q = this.squad[i]
-    for (let j = this.first[q]; j < this.first[q + 1]; j++) if (j !== i && this.state[j] <= St.Flee && Math.hypot(this.x[j] - this.x[i], this.z[j] - this.z[i]) < VOICE) fn(j)
+    const q = this.squad[i], reach = this.guide[i] && this.mount[i] ? HIGH : VOICE
+    for (let j = this.first[q]; j < this.first[q + 1]; j++) if (j !== i && this.state[j] <= St.Flee && Math.hypot(this.x[j] - this.x[i], this.z[j] - this.z[i]) < reach) fn(j)
   }
 
-  /** Los jefes que siguen en su puesto sostienen a los suyos; si uno cae o huye, quienes lo veían vacilan. */
+  /** Los jefes que siguen en su puesto sostienen a los suyos, el oficial más que el estandarte; si uno cae o huye, quienes lo veían vacilan. */
   private command() {
     if (!this.chiefs.length) return
-    this.led.fill(0)
-    for (const c of this.chiefs) {
+    this.led.fill(0); this.ordered.fill(0)
+    // Primero los oficiales; el ánimo que da cada figura cuenta una sola vez, aunque se vean varias.
+    for (const r of [1, 2]) for (const c of this.chiefs) {
+      if (this.rank[c.i] !== r) continue
       const was = c.up
       c.up = this.state[c.i] === St.Fight
-      if (c.up) { this.led[c.i] += 0.5; this.troop(c.i, j => { this.led[j] = Math.min(1, this.led[j] + 0.5) }) }
-      else if (was) this.troop(c.i, j => { this.dread[j] = Math.min(1, this.dread[j] + LOSS) })
+      const cheer = (j: number) => { if (r === 1) this.ordered[j] = 1; this.led[j] = this.ordered[j] * HEART[1] + (r === 2 ? HEART[2] : 0) }
+      if (c.up) { cheer(c.i); this.troop(c.i, cheer) }
+      else if (was) this.troop(c.i, j => { this.dread[j] = Math.min(1, this.dread[j] + LOSS[r]) })
     }
   }
 
@@ -466,6 +487,7 @@ export class Sim {
       const s = this.state[i]
       if (s > St.Flee || this.air[i]) continue
       const t = this.team[i], c = this.zone(i), us = around(firm[t], c), foes = around(firm[1 - t], c), fled = around(run[t], c)
+      this.rankAndFile(i, dt)
       if (s === St.Flee) {
         if (this.timer[i] > 3 && !this.cornered[i] && us >= foes * (2 - this.led[i]) + 5 - 3 * this.led[i] && us > fled && this.rnd() < 0.3 * dt) { this.state[i] = St.Fight; this.timer[i] = 0; this.dread[i] = 0.2; this.leaveCover(i, 5) }
         continue
@@ -476,6 +498,13 @@ export class Sim {
       // Solo se desbanda quien está aterrado y allí mismo lucha en inferioridad; más fácilmente, si ya ve huir a otros.
       if (this.dread[i] > 0.5 && foes > us * this.cfg.fleeRatio * (fled >= 2 ? 0.4 : 0.65) && this.rnd() < ((this.dread[i] - 0.4) * 1.5 * dt * (1 - STEADY * this.led[i])) / this.brave[i]) this.rout(i)
     }
+  }
+
+  /** En formación cerrada y sin un oficial a la vista, quien lucha o se asusta puede dejar su sitio y pelear por su cuenta. Con el oficial, todos vuelven a cerrar filas. */
+  private rankAndFile(i: number, dt: number) {
+    if (this.ordered[i]) { if (this.stray[i]) { this.stray[i] = 0; this.tight[i] = 1 } return }
+    if (!this.tight[i] || (this.mate[i] < 0 && this.second[i] < 0 && this.dread[i] < 0.2)) return
+    if (this.rnd() < STRAY.rate * (0.5 + 2 * Math.max(0, this.dread[i]) + this.fatigue[i]) * dt) { this.stray[i] = 1; this.tight[i] = 0 }
   }
 
   /** Le pasa cerca un disparo enemigo: se encoge. A caballo no hay cómo. */
@@ -771,6 +800,12 @@ export class Sim {
       else { this.seen[i] = this.look(i, q) ? 1 : 0; if (this.seen[i]) { this.spotted[q] = this.time; this.spotter[q] = i } }
     }
     if (this.quarry[i] >= 0) this.target[i] = t = this.quarry[i]
+    else if (this.prey[i] >= 0 && this.state[this.prey[i]] <= St.Wounded && s === St.Fight) {
+      const p = this.prey[i]
+      if (t !== p || (this.tick + i) % every === 0) this.seen[i] = this.look(i, p) ? 1 : 0
+      if (this.seen[i]) { this.spotted[p] = this.time; this.spotter[p] = i }
+      this.errand[i] = -1; this.target[i] = t = p
+    }
     const e = this.errand[i]
     if (e >= 0) {
       // Deja el encargo al llegar, si le sale alguien al paso o si aquel ya no está en pie.
@@ -779,7 +814,7 @@ export class Sim {
     }
     // Quien ya ha elegido a un rival libre va a por él sin cambiar de idea.
     const set = !lost && !this.tight[i] && every === 12 && s === St.Fight && this.mate[t] < 0 && this.state[t] < St.Dying && this.seen[i] === 1 && Math.hypot(this.x[t] - this.x[i], this.z[t] - this.z[i]) < 10
-    if (this.quarry[i] < 0 && this.errand[i] < 0 && ((lost && (this.tick + i) % 4 === 0) || (e >= 0) || (!set && (this.tick + i) % every === 0))) {
+    if (this.quarry[i] < 0 && this.errand[i] < 0 && (this.prey[i] < 0 || t !== this.prey[i]) && ((lost && (this.tick + i) % 4 === 0) || (e >= 0) || (!set && (this.tick + i) % every === 0))) {
       const old = t, saw = !lost && this.look(i, t)
       t = this.findTarget(i)
       if (t >= 0) {
@@ -800,7 +835,8 @@ export class Sim {
       const [ax, az] = this.away(i, dx / d, dz / d)
       this.cornered[i] = d < (this.cornered[i] ? 5 : 3.5) && this.trapped(i, ax, az) ? 1 : 0
     }
-    if (s === St.Fight || (s === St.Flee && this.cornered[i])) this.fight(i, t, dx, dz, d)
+    if (s === St.Fight && this.lets(i, t, d)) { this.leaveCover(i, 1); this.walk(i, 0, 0, 0); this.turn(i, Math.atan2(dx, dz)) }
+    else if (s === St.Fight || (s === St.Flee && this.cornered[i])) this.fight(i, t, dx, dz, d)
     else this.run(i, dx / d, dz / d, d)
   }
 
@@ -959,11 +995,14 @@ export class Sim {
     const gap = Math.max(0.01, d - this.bulk[i] - this.bulk[t])
     const close = w.kind !== 'melee' && gap < 1.6
     // Al cargar o abrir fuego se deshace la formación.
-    if (gap < (m ? 30 : 16) || (w.kind !== 'melee' && gap < w.range)) this.loose[this.squad[i]] = 1
+    const held = this.ordered[i] === 1 || this.guide[i] === 1
+    if (gap < (m && !this.guide[i] ? 30 : held ? 16 : 16 + STRAY.early) || (w.kind !== 'melee' && gap < w.range)) this.loose[this.squad[i]] = 1
     if (close) w = WEAPONS[KNIFE] // culatazo o cuchillo
     const tooNear = w.kind === 'blast' && this.cfg.friendlyFire && d < w.radius + 2
 
-    const pace = (m ? m.kind.speed : w.speed) * (this.shield[i] && !m ? 0.92 : 1), seen = this.seen[i] === 1
+    if (m && this.guide[i] && this.direct(i, t, w, gap, nx, nz)) return
+    // Rota la formación, y sin un oficial que marque el paso, cada uno lleva el suyo y las filas se van abriendo.
+    const pace = (m ? m.kind.speed : w.speed) * (this.shield[i] && !m ? 0.92 : 1) * (held || m || !this.loose[this.squad[i]] ? 1 : 1 + STRAY.pace * (((i * 61) % 101) / 50 - 1)), seen = this.seen[i] === 1
     const den = this.cover[i]
     let posted = false, over = false
     if (den && w.kind === 'melee') {
@@ -994,7 +1033,7 @@ export class Sim {
         posted = true
       }
     }
-    if (this.tactics.post[i] && this.drill(i, t, w, gap, nx, nz)) return
+    if (this.tactics.post[i] && this.prey[i] < 0 && this.drill(i, t, w, gap, nx, nz)) return
     if (this.errand[i] === t) { // acude a otra lucha, colándose entre las parejas que encuentre
       const s = this.veer[i] * 0.8, k = s ? 0.6 : 1
       this.open[i] = 1
@@ -1058,8 +1097,8 @@ export class Sim {
     if (w.kind !== 'blast' && this.mate[t] >= 0) {
       this.blocked[i] = 0; this.cool[i] = 0.5
       if ((this.idle[i] += 0.5) <= 4) return
-      // Con un oficial o un estandarte a la vista nadie se va por su cuenta: aguardan en su sitio, o avanzan juntos a por una retaguardia expuesta.
-      if (this.led[i]) {
+      // Con un oficial a la vista nadie se va por su cuenta: aguardan en su sitio, o avanzan juntos a por una retaguardia expuesta.
+      if (this.ordered[i]) {
         const q = this.findClear(i, w)
         if (q >= 0) this.advance(i, q)
         else this.idle[i] = 2
@@ -1103,6 +1142,76 @@ export class Sim {
     return true
   }
 
+  // ---------------------------------------------------------------- persecución
+
+  /**
+   * Cuando los que quedan son pocos al lado de los propios, no hace falta que vayan todos detrás: de cada uno se
+   * encargan los que lo tienen más a mano, los jinetes antes. Así siempre hay alguien que lo busca y la batalla acaba.
+   */
+  private hunt() {
+    for (const t of [0, 1]) {
+      const c = this.counts[1 - t], left = c.fight + c.flee + c.wounded, was = this.hunting[t]
+      const free: number[] = []
+      if (left && left <= HUNT.most && c.fight <= c.flee + c.wounded && this.counts[t].fight >= left * HUNT.odds * (was ? 0.6 : 1))
+        for (let i = 0; i < this.n; i++) if (this.team[i] === t && this.state[i] === St.Fight && !WEAPONS[this.weapon[i]].engine) free.push(i)
+      const on = this.hunting[t] = left > 0 && free.length >= left * HUNT.each
+      if (on || was) for (let i = 0; i < this.n; i++) if (this.team[i] === t) this.prey[i] = on && this.state[i] === St.Fight && this.prey[i] >= 0 ? -2 - this.prey[i] : -1
+      if (!on) continue
+      for (let j = 0; j < this.n; j++) {
+        if (this.team[j] === t || this.state[j] > St.Wounded) continue
+        // Los más próximos, en una sola pasada: `best`, de menos a más lejos, y `score`, su distancia al cuadrado.
+        const best: number[] = [], score: number[] = []
+        for (const i of free) {
+          if (this.prey[i] >= 0) continue
+          // Quien ya lo seguía, sigue: si no, se relevarían sin alcanzarlo.
+          const dx = this.x[i] - this.x[j], dz = this.z[i] - this.z[j], s = (dx * dx + dz * dz) * (this.mount[i] ? 0.25 : 1) * (this.prey[i] === -2 - j ? 0.36 : 1)
+          let k = best.length
+          if (k === HUNT.each && s >= score[k - 1]) continue
+          while (k > 0 && score[k - 1] > s) k--
+          best.splice(k, 0, i); score.splice(k, 0, s)
+          if (best.length > HUNT.each) { best.pop(); score.pop() }
+        }
+        for (const i of best) this.prey[i] = j
+      }
+      for (const i of free) if (this.prey[i] < 0) this.prey[i] = -1
+    }
+  }
+
+  /** ¿Deja que se ocupen otros de ese que huye? Solo si no lo tiene cerca ni a tiro. */
+  private lets(i: number, t: number, d: number): boolean {
+    if (!this.hunting[this.team[i]] || this.prey[i] >= 0 || this.state[t] === St.Fight || this.cornered[t]) return false
+    if (d < (this.mount[i] ? HUNT.mount : HUNT.foot)) return false
+    const w = WEAPONS[this.weapon[i]]
+    return w.kind === 'melee' || d > w.range || !this.seen[i]
+  }
+
+  // ---------------------------------------------------------------- oficiales a caballo
+
+  /** Dónde está el grueso de cada tropa con oficial a caballo. */
+  private muster() {
+    for (const c of this.chiefs) {
+      if (!this.guide[c.i]) continue
+      const q = this.squad[c.i], h = { x: 0, z: 0, n: 0 }
+      for (let j = this.first[q]; j < this.first[q + 1]; j++) if (j !== c.i && this.state[j] === St.Fight) { h.x += this.x[j]; h.z += this.z[j]; h.n++ }
+      if (h.n) { h.x /= h.n; h.z /= h.n }
+      this.hub[q] = h
+    }
+  }
+
+  /** El oficial a caballo no carga por su cuenta: va con los suyos, algo por detrás del centro, y solo se defiende. Falso si ya no le queda a quién mandar. */
+  private direct(i: number, t: number, w: Weapon, gap: number, nx: number, nz: number): boolean {
+    const h = this.hub[this.squad[i]]
+    if (!h || h.n < 8) return false
+    if (gap <= w.range && this.cool[i] <= 0 && this.seen[i]) this.strike(i, t, w, nx, nz)
+    let [x, z] = [h.x - nx * BEHIND, h.z - nz * BEHIND]
+    if (this.tactics.post[i]) [x, z] = this.tactics.spot(i)
+    const dx = x - this.x[i], dz = z - this.z[i], d = Math.hypot(dx, dz)
+    this.turn(i, d > 6 ? Math.atan2(dx, dz) : Math.atan2(nx, nz))
+    if (d < 0.8) this.walk(i, 0, 0, 0)
+    else this.walk(i, dx / d, dz / d, Math.min(6, d * 0.9), d)
+    return true
+  }
+
   // ---------------------------------------------------------------- a por la retaguardia
 
   /** Va a por un enemigo despejado, y con él los tiradores de su tropa que tampoco tienen un tiro limpio. */
@@ -1110,7 +1219,7 @@ export class Sim {
     this.quarry[i] = q; this.leaveCover(i, 15)
     for (let j = this.first[this.squad[i]]; j < this.first[this.squad[i] + 1]; j++) {
       const t = this.target[j]
-      if (!this.led[j] || this.state[j] !== St.Fight || this.quarry[j] >= 0 || this.mate[j] >= 0 || WEAPONS[this.weapon[j]].kind === 'melee' || t < 0 || this.mate[t] < 0) continue
+      if (!this.ordered[j] || this.state[j] !== St.Fight || this.quarry[j] >= 0 || this.mate[j] >= 0 || WEAPONS[this.weapon[j]].kind === 'melee' || t < 0 || this.mate[t] < 0) continue
       this.quarry[j] = q; this.leaveCover(j, 15)
     }
   }

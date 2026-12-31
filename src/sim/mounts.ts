@@ -55,6 +55,8 @@ export interface Beast {
   aim: number
   hp: number
   dead: boolean
+  /** Blanco: el del oficial de una tropa de infantería. */
+  pale?: boolean
   /** Vuelco al caer muerto, y hacia qué lado. */
   roll: number; proll: number; side: number
   /** Distancia recorrida: marca el paso de las patas. */

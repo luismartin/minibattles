@@ -487,7 +487,8 @@ describe('monturas', () => {
     run(s, 300, () => {
       for (let i = 0; i < 60; i++) {
         const b = s.mount[i]
-        if (b && (b.dead || b.rider !== i || s.state[i] >= St.Wounded)) throw new Error(`jinete ${i} incoherente`)
+        if (b && (b.dead || b.rider !== i || (s.state[i] >= St.Wounded && s.state[i] !== St.Gone))) // quien huye a caballo se va con él
+          throw new Error(`jinete ${i} incoherente`)
         if (!b && s.state[i] === St.Fight) onFoot++
       }
     })
@@ -1287,7 +1288,9 @@ describe('oficiales y estandartes', () => {
     u.scare(0, 0.4); u.scare(1, 0.4)
     expect(s.dread[1]).toBeLessThan(s.dread[0] * 0.6)
     s.state[chief(s, 2)] = St.Dead; u.command()
-    expect(s.led[1]).toBe(0.5) // solo queda el oficial
+    const officer = s.led[1] // solo queda el oficial
+    s.state[chief(s, 2)] = St.Fight; s.state[chief(s, 1)] = St.Dead; u.command()
+    expect(s.led[1]).toBeGreaterThan(0.1); expect(officer).toBeGreaterThan(s.led[1] * 1.8) // o solo el estandarte, que anima bastante menos
   })
   it('R85 con ellos aguantan más antes de huir, en inferioridad y ante el pánico', () => {
     const fled = (lead: boolean, how: 'morale' | 'spread') => {
@@ -1328,7 +1331,7 @@ describe('oficiales y estandartes', () => {
       const before = s.prowess(1, 60)
       s.state[chief(s, r)] = end
       u.command()
-      expect(s.dread[1]).toBeGreaterThan(0.4); expect(s.dread[0]).toBe(0); expect(s.dread[60]).toBe(0)
+      expect(s.dread[1]).toBeGreaterThan(r === 1 ? 0.5 : 0.2); expect(s.dread[1]).toBeLessThan(r === 1 ? 0.8 : 0.4); expect(s.dread[0]).toBe(0); expect(s.dread[60]).toBe(0)
       expect(s.prowess(1, 60)).toBeLessThan(before)
       s.dread.fill(0); u.command()
       expect(s.dread[1]).toBe(0)
@@ -1348,9 +1351,9 @@ describe('oficiales y estandartes', () => {
     expect(kept).toBeGreaterThan(8); expect(lost).toBeLessThan(kept)
   }, 30000)
   it('R87 con mando, los arqueros sin blanco limpio no se lanzan al cuerpo a cuerpo; sin él, algunos sí', () => {
-    const knives = (lead: boolean) => {
+    const knives = (lead: boolean, lost = 0) => {
       const s = new Sim({ squads: [{ ...squad(0, 'arco', 20), id: 1, lead }, { ...squad(0, 'espada', 6), id: 2 }, { ...squad(1, 'espada', 6), id: 3 }], friendlyFire: true, fleeRatio: 9, seed: 4 })
-      for (let i = 0; i < 20; i++) { s.x[i] = -30; s.z[i] = i - 10; s.cool[i] = 1 }
+      for (let i = 0; i < 20; i++) { s.x[i] = -30; s.z[i] = i - 10; s.cool[i] = 1; if (lost && s.rank[i] === lost) s.state[i] = St.Dead }
       for (let k = 0; k < 6; k++) { s.x[20 + k] = -0.8; s.x[26 + k] = 0.8; s.z[20 + k] = s.z[26 + k] = k * 3 - 7.5 }
       let moved = 0
       for (let t = 0; t < 40; t += DT) {
@@ -1363,6 +1366,7 @@ describe('oficiales y estandartes', () => {
     expect(knives(false).drawn).toBeGreaterThan(3)
     const kept = knives(true)
     expect(kept.drawn).toBe(0); expect(kept.moved).toBeLessThan(4) // y siguen en su sitio
+    expect(knives(true, 2).drawn).toBe(0); expect(knives(true, 1).drawn).toBeGreaterThan(3) // quien los retiene es el oficial, no el estandarte
   })
   it('R87 si asoma una retaguardia expuesta, el oficial los lleva a todos juntos a por ella', () => {
     const together = (lead: boolean) => {
@@ -1382,6 +1386,142 @@ describe('oficiales y estandartes', () => {
     }
     expect(together(false)).toBeLessThan(6); expect(together(true)).toBeGreaterThan(14)
   })
+})
+
+describe('formación, oficial a caballo y persecución', () => {
+  type Inner = { spread(dt: number): void; command(): void; hunt(): void; muster(): void }
+  const troop = (id: number, team: 0 | 1, weapon: string, count: number, x: number, more: Partial<Squad> = {}): Squad => ({ id, team, weapon, count, rect: { x0: x, z0: -count / 12, x1: x + 6, z1: count / 12 }, ...more })
+
+  it('R113 sin oficial a la vista, en formación cerrada van dejando su sitio, aunque ondee el estandarte; con él, no', () => {
+    const strays = (lost: number) => {
+      const s = new Sim({ squads: [troop(0, 0, 'pica', 90, -10, { lead: true }), troop(1, 1, 'espada', 5, 50)], friendlyFire: true, fleeRatio: 99, seed: 3 }), u = s as unknown as Inner
+      for (let i = 0; i < 90; i++) if (s.rank[i] === lost) s.state[i] = St.Dead
+      const loose = () => [...s.tight.slice(0, 90)].filter(v => !v).length
+      u.command(); s.dread.fill(0) // pasado el susto de perderlo
+      for (let t = 0; t < 30; t += 1 / 3) u.spread(1 / 3)
+      const calm = loose()
+      for (let t = 0; t < 10; t += 1 / 3) { s.dread.fill(0.5); u.spread(1 / 3) }
+      return { calm, scared: loose(), s, u, loose }
+    }
+    expect(strays(0).scared).toBe(0); expect(strays(2).scared).toBe(0)
+    const bare = strays(1)
+    expect(bare.calm).toBeLessThan(5) // en calma nadie se mueve de su sitio
+    expect(bare.scared).toBeGreaterThan(30); expect(bare.scared).toBeLessThan(90)
+    bare.s.state[bare.s.rank.indexOf(1)] = St.Fight; bare.u.spread(1 / 3) // llega otro oficial
+    expect(bare.loose()).toBe(0)
+  })
+  it('R113 en marcha, las filas se abren antes de chocar si no hay oficial', () => {
+    const ragged = (lost: number) => {
+      const s = new Sim({ squads: [troop(0, 0, 'espada', 60, -20, { lead: true }), troop(1, 1, 'espada', 60, 24)], friendlyFire: true, fleeRatio: 9, seed: 2, tactics: [false, false] })
+      const x0 = s.x.slice(0, 60)
+      for (let i = 0; i < 60; i++) if (s.rank[i] === lost) s.state[i] = St.Dead
+      while (s.time < 20) { s.x.fill(24, 60); s.vx.fill(0, 60); s.step(); if (Math.max(...s.x.slice(0, 60)) > 6) break }
+      const go = [...x0].map((x, i) => s.x[i] - x).filter((_, i) => s.state[i] === St.Fight)
+      return Math.max(...go) - Math.min(...go)
+    }
+    const led = ragged(2), bare = ragged(1)
+    expect(led).toBeGreaterThanOrEqual(0); expect(bare).toBeGreaterThan(led + 0.5)
+  })
+  it('R113 R95 la tropa que pierde al oficial deja el muro aunque conserve el estandarte; si pierde el estandarte, lo mantiene', () => {
+    const wall = (lost: number) => {
+      const s = new Sim({ squads: [troop(0, 0, 'espada', 80, -30, { lead: true, shield: true }), troop(1, 1, 'arco', 80, 25)], friendlyFire: true, fleeRatio: 9, seed: 2 })
+      while (s.time < 20 && !s.tactics.post.some(Boolean)) s.step()
+      expect(s.tactics.post.some(Boolean)).toBe(true)
+      for (let i = 0; i < 80; i++) if (s.rank[i] === lost) s.state[i] = St.Dead
+      for (let t = 0; t < 2; t += DT) s.step()
+      return s.tactics.post.some(Boolean)
+    }
+    expect(wall(2)).toBe(true); expect(wall(1)).toBe(false)
+  })
+
+  it('R114 en las tropas grandes de línea el oficial va a caballo; en las pequeñas, las de tiradores y las turbas, a pie', () => {
+    const riders = (weapon: string, count: number, more: Partial<Squad> = { lead: true }) => { const s = new Sim({ squads: [troop(0, 0, weapon, count, -10, more), troop(1, 1, 'espada', 5, 30)], friendlyFire: true, fleeRatio: 9 }); return [...s.guide.keys()].filter(i => s.guide[i]).map(i => [s.rank[i], !!s.mount[i], !!s.mount[i]?.pale]) }
+    for (const w of ['espada', 'pica', 'rifle']) { expect(riders(w, 100), w).toEqual([[1, true, true]]); expect(riders(w, 99), w).toEqual([]); expect(riders(w, 100, {}), w).toEqual([]) }
+    expect(riders('espada', 600)).toHaveLength(1) // uno por tropa, aunque haya más oficiales
+    for (const w of ['arco', 'garrote', 'metralleta']) expect(riders(w, 200), w).toEqual([])
+    expect(riders('espada', 100, { lead: true, mount: 'horse' })).toEqual([])
+  })
+  it('R114 el oficial a caballo no se adelanta: va con los suyos, por detrás de la primera línea, y se lo ve de más lejos', () => {
+    for (let seed = 1; seed <= 4; seed++) {
+      const s = new Sim({ squads: [troop(0, 0, 'espada', 140, -45, { lead: true }), troop(1, 1, 'espada', 140, 39)], friendlyFire: true, fleeRatio: 2, seed }), o = s.guide.indexOf(1), u = s as unknown as Inner
+      let far = 0, ahead = -99
+      while (s.time < 25 && s.mount[o] && s.state[o] === St.Fight) {
+        s.step()
+        if (s.tick % 30) continue
+        const men = [...Array(140).keys()].filter(i => i !== o && s.state[i] === St.Fight), mx = men.reduce((a, i) => a + s.x[i], 0) / men.length, mz = men.reduce((a, i) => a + s.z[i], 0) / men.length
+        far = Math.max(far, Math.hypot(s.x[o] - mx, s.z[o] - mz)); ahead = Math.max(ahead, s.x[o] - Math.max(...men.map(i => s.x[i])))
+      }
+      expect(s.time, `${seed}`).toBeGreaterThan(8)
+      expect(far, `${seed}`).toBeLessThan(12); expect(ahead, `${seed}`).toBeLessThan(0)
+      // A 25 m todavía lo ven; a pie, ya no.
+      const i = o ? 0 : 1
+      s.state[o] = s.state[i] = St.Fight
+      if (!s.mount[o]) continue
+      s.x[i] = s.x[o] - 25; s.z[i] = s.z[o]; u.command(); expect(s.ordered[i]).toBe(1)
+      s.mount[o] = null; u.command(); expect(s.ordered[i]).toBe(0)
+    }
+  })
+  it('R114 si pierde el caballo, el oficial sigue mandando a pie', () => {
+    const s = new Sim({ squads: [troop(0, 0, 'pica', 120, -20, { lead: true }), troop(1, 1, 'espada', 5, 50)], friendlyFire: true, fleeRatio: 9, seed: 5 }), o = s.guide.indexOf(1), u = s as unknown as Inner & { hurtBeast(b: object, d: number): void }
+    u.hurtBeast(s.mount[o]!, 9999)
+    for (let t = 0; t < 3; t += DT) s.step()
+    expect(s.mount[o]).toBeNull(); expect(s.rank[o]).toBe(1)
+    if (s.state[o] !== St.Fight) { s.state[o] = St.Fight; s.hp[o] = 100 } // la caída puede herirlo
+    u.command()
+    expect([...s.ordered.slice(0, 120)].filter(Boolean).length).toBeGreaterThan(60)
+  })
+  it('R114 el oficial a caballo se defiende de quien lo alcanza', () => {
+    const s = new Sim({ squads: [troop(0, 0, 'espada', 120, -20, { lead: true }), troop(1, 1, 'punos', 1, 50)], friendlyFire: false, fleeRatio: 9, seed: 5 }), o = s.guide.indexOf(1)
+    let struck = 0
+    for (let t = 0; t < 8; t += DT) {
+      for (let i = 0; i < 120; i++) if (i !== o) { s.x[i] = -40; s.cool[i] = 9 }
+      s.x[120] = s.x[o] + 1.6; s.z[120] = s.z[o]; s.hp[120] = 100; s.state[120] = St.Fight; s.hp[o] = 100; s.cool[120] = 9
+      s.step(); if (s.lunge[o]) struck++
+    }
+    expect(struck).toBeGreaterThan(0)
+  })
+
+  /** Sesenta amigos en fila, cada vez más lejos, y dos enemigos que huyen junto al primero. */
+  const chase = (weapon: string, foes = 2, state = St.Flee) => {
+    const s = new Sim({ squads: [troop(0, 0, weapon, 60, -40), troop(1, 1, 'espada', foes, 40)], friendlyFire: false, fleeRatio: 9, seed: 3, escape: false })
+    for (let i = 0; i < 60; i++) { s.x[i] = 20 - i; s.z[i] = (i % 3) * 2 - 2 }
+    for (let j = 60; j < s.n; j++) { s.x[j] = 25; s.z[j] = (j - 60) * 2; s.state[j] = state }
+    return s
+  }
+  it('R112 con pocos enemigos huyendo y muchos amigos, solo persiguen los que están cerca; los demás se paran', () => {
+    const s = chase('espada'), x0 = s.x.slice()
+    let near = 0, far = 0
+    for (let t = 0; t < 4; t += DT) { s.step(); for (let j = 60; j < 62; j++) s.state[j] = St.Flee }
+    for (let i = 0; i < 60; i++) { const went = Math.abs(s.x[i] - x0[i]) > 2; if (i < 6 && went) near++; if (i > 20 && went) far++ }
+    expect(s.hunting[0]).toBe(true)
+    expect(near).toBeGreaterThan(3); expect(far).toBe(0)
+  })
+  it('R112 si aún son bastantes, o siguen luchando, van todos a por ellos', () => {
+    for (const s of [chase('espada', 40), chase('espada', 2, St.Fight)]) {
+      const x0 = s.x.slice()
+      for (let t = 0; t < 3; t += DT) { s.step(); if (s.n > 62) s.state.fill(St.Flee, 60) }
+      expect(s.hunting[0]).toBe(false)
+      let far = 0
+      for (let i = 21; i < 60; i++) if (s.x[i] - x0[i] > 2) far++
+      expect(far).toBeGreaterThan(30)
+    }
+  })
+  it('R112 los que los tienen a tiro disparan sin moverse', () => {
+    const s = chase('arco'), x0 = s.x.slice(), ammo = s.ammo.slice()
+    for (let t = 0; t < 6; t += DT) { s.step(); for (let j = 60; j < 62; j++) { s.state[j] = St.Flee; s.hp[j] = 100; s.air[j] = 0; s.x[j] = 25 } }
+    let shot = 0
+    for (let i = 21; i < 60; i++) if (Math.abs(s.x[i] - x0[i]) < 1.5 && s.ammo[i] < ammo[i]) shot++
+    expect(shot).toBeGreaterThan(8)
+  })
+  it('R112 por lejos que estén, de cada uno se encarga alguien, y la batalla acaba aunque no se pueda escapar', () => {
+    for (let seed = 1; seed <= 4; seed++) {
+      const s = new Sim({ squads: [troop(0, 0, 'espada', 60, -50), troop(1, 1, 'espada', 3, 50)], friendlyFire: true, fleeRatio: 9, seed, escape: false, terrain: new Terrain({ seed, relief: 0.2, trees: 40, rocks: 10, houses: 4 }) })
+      s.state.fill(St.Flee, 60)
+      for (let t = 0; t < 1; t += DT) s.step()
+      expect([60, 61, 62].map(j => [...s.prey].filter(p => p === j).length)).toEqual([3, 3, 3])
+      expect(run(s, 240).winner, `${seed}`).toBe(0)
+    }
+  }, 30000)
 })
 
 describe('arqueros', () => {

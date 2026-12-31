@@ -13,8 +13,11 @@ export const canTight = (q: Pick<Squad, 'weapon' | 'mount'>) => (!q.mount || q.m
 export const armorOf = (q: Pick<Squad, 'weapon' | 'armor'>) => (isEngine(q.weapon) ? 0 : Math.max(0, ARMOR.findIndex(a => a.id === q.armor)))
 /** Los artilleros van cada uno con su pieza: ni oficial ni estandarte. */
 export const canLead = (q: Pick<Squad, 'weapon'>) => !isEngine(q.weapon)
-/** Soldados a cargo de cada oficial, que lleva a su lado un estandarte. Una tropa de menos de `LED` no los tiene. */
-const CHARGE = 150, LED = 6
+/** Soldados a cargo de cada oficial, con un estandarte a pocos metros. Una tropa de menos de `LED` no los tiene. */
+const CHARGE = 150, LED = 6, APART = 7
+/** Desde cuántos soldados va a caballo el oficial de una tropa de infantería, y con qué armas: la de línea. Los tiradores sueltos y las turbas lo llevan a pie. */
+const RIDES = 100, LINE = ['espada', 'pica', 'rifle']
+export const canRide = (q: Pick<Squad, 'weapon' | 'mount' | 'count'>) => (!q.mount || q.mount === 'foot') && q.count >= RIDES && LINE.includes(q.weapon)
 /** Quiénes mandan en una tropa ya colocada: por cada oficial, su puesto y el del estandarte, repartidos a lo largo de la formación y en su centro. */
 export function leaders(spots: { x: number; z: number }[]): [officer: number, banner: number][] {
   if (spots.length < LED) return []
@@ -29,7 +32,7 @@ export function leaders(spots: { x: number; z: number }[]): [officer: number, ba
   }
   return Array.from({ length: pairs }, (_, k) => {
     const t = (k + 0.5) / pairs, x = wide ? x0 + (x1 - x0) * t : (x0 + x1) / 2, z = wide ? (z0 + z1) / 2 : z0 + (z1 - z0) * t
-    return [nearest(x, z), nearest(x, z)]
+    return [nearest(x, z), nearest(x + (wide ? APART : 0), z + (wide ? 0 : APART))]
   })
 }
 

@@ -39,6 +39,8 @@ export const SHAPES: Record<'horse' | 'elephant', Shape> = {
   },
 }
 
+/** El caballo del oficial de infantería, blanco: se lo busca con la vista y se lo encuentra. */
+const PALE: RGB = [0.88, 0.86, 0.82]
 const HIDE = rgb(0x5a3820), DARK = rgb(0x17120f), IVORY = rgb(0xf1e8d2), GOLD = rgb(0xc79a3a), PINK = rgb(0xa98a86), PLANK = rgb(0x7b5230), HOOF = rgb(0x2b2520)
 const both = (x: number, ...p: [number, number, number, number, number, number, number | RGB]): Part[] => [[x, ...p], [-x, ...p]]
 /** Las mismas monturas con el detalle más alto: cuerpo modelado, crin, ojos, arreos y patas con rodilla y pezuña. */
@@ -116,7 +118,7 @@ export function drawBeasts(sim: Sim, a: number, T: Terrain, colors: THREE.Color[
     const v = b.dead ? 0 : Math.min(1, Math.hypot(b.vx, b.vz) / 2.5), bob = Math.abs(Math.sin(b.gait * S.stride * 0.5)) * 0.14 * v
     const y = b.py + (b.y - b.py) * a + bob + Math.abs(sr) * S.parts[0][3] / 2
     // Cada animal, un pelaje algo distinto; muerto, se apaga.
-    const shade = (b.dead ? 0.6 : 1) * (0.75 + ((i * 37) % 11) / 18), [tr, tg, tb] = S.tint, team = colors[b.team], dim = b.dead ? 0.55 : 1
+    const shade = (b.dead ? 0.6 : 1) * (0.75 + ((i * 37) % 11) / 18), [tr, tg, tb] = b.pale ? PALE : S.tint, team = colors[b.team], dim = b.dead ? 0.55 : 1
     const rich = fine?.(x, y, z) ? FINE[b.kind.id as 'horse' | 'elephant'] : null
     for (const [px, py, pz, w, h, l, pitch, tone] of rich?.parts ?? S.parts)
       if (typeof tone !== 'number') box(x, y, z, px, py, pz, w, h, l, pitch, tone[0] * dim, tone[1] * dim, tone[2] * dim)
