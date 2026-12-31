@@ -101,7 +101,11 @@ const RUBBLE = 30
 const TEETH = 26
 const FALL_TIME = { tree: 0.9, house: 0.7, rock: 0 }
 
-type Pool = 'trunk' | 'leaf' | 'rock' | 'wall' | 'gable' | 'roof' | 'window'
+type Pool = 'trunk' | 'leaf' | 'rock' | 'wall' | 'gable' | 'roof' | 'window' | 'trim' | 'grass' | 'pebble'
+/** Con el detalle más alto: matas y guijarros por el suelo, como mucho, y molduras por casa. */
+const TUFTS = 2600, PEBBLES = 2600, TRIM = 460
+/** Copas de un árbol, de abajo arriba: altura, radio, alto y giro, respecto a su alto y a su radio. */
+const TIERS = [[0.37, 1.08, 0.3, 0], [0.52, 0.88, 0.28, 0.6], [0.67, 0.66, 0.25, 1.1], [0.8, 0.44, 0.22, 0.3], [0.91, 0.24, 0.2, 0.8]]
 
 /** Ruido fijo por objeto, para que los escombros no cambien entre fotogramas. */
 export const hash = (a: number, b: number) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s) }
@@ -110,6 +114,10 @@ export const hash = (a: number, b: number) => { const s = Math.sin(a * 127.1 + b
 export class Land {
   readonly group = new THREE.Group()
   private terrain: Terrain | null = null
+  /** ¿Se dibuja con el detalle más alto? */
+  private fine = false
+  /** Lo último que se construyó, para rehacerlo con otro detalle. */
+  private made: [Terrain, Weather, number] | null = null
   /** Hacia dónde y cuánto se inclinan los árboles con el viento. */
   private bend = { dir: 0, a: 0 }
   /** Derribos en curso: segundos desde que empezó cada uno. */
@@ -141,9 +149,24 @@ export class Land {
     wall: new THREE.MeshLambertMaterial({ color: 0xf0f1f3 }),
     roof: new THREE.MeshLambertMaterial({ color: 0xb9bec7 }),
     window: new THREE.MeshLambertMaterial({ color: 0x6d727c }),
+    trim: new THREE.MeshLambertMaterial({ color: 0xd3d6db }),
+    grass: new THREE.MeshLambertMaterial({ color: 0xe4e9e6, flatShading: true }),
+    pebble: new THREE.MeshLambertMaterial({ color: 0xc4c7cd, flatShading: true }),
+  }
+
+  /** Cambia el detalle sin interrumpir los derribos en curso. */
+  refine(on: boolean) {
+    if (on === this.fine) return
+    this.fine = on
+    if (!this.made) return
+    const half = [...this.falling]
+    this.build(...this.made)
+    for (const [p, f] of half) this.falling.set(p, f)
+    this.write()
   }
 
   build(t: Terrain, w: Weather = WEATHER[0], bearing = 0) {
+    this.made = [t, w, bearing]
     for (const c of this.group.children) {
       if (c instanceof THREE.InstancedMesh) c.dispose()
       else (c as THREE.Mesh).geometry.dispose()
@@ -170,14 +193,50 @@ export class Land {
       this.pools.set(name, mesh)
       this.group.add(mesh)
     }
-    pool('trunk', this.geo.box, trees)
-    pool('leaf', this.geo.cone, trees * 2)
-    pool('rock', this.geo.rock, n('rock'))
-    pool('wall', this.geo.box, houses * (1 + RUBBLE + TEETH))
+    const fine = this.fine
+    pool('trunk', this.geo.box, trees * (fine ? 12 : 1) + houses * (fine ? 10 : 0))
+    pool('leaf', this.geo.cone, trees * (fine ? TIERS.length : 2))
+    pool('rock', this.geo.rock, n('rock') * (fine ? 7 : 1))
+    pool('wall', this.geo.box, houses * (1 + RUBBLE + TEETH + (fine ? RUBBLE * 2 : 0)))
     pool('gable', this.geo.prism, houses)
-    pool('roof', this.geo.box, houses * (2 + RUBBLE))
+    pool('roof', this.geo.box, houses * (2 + RUBBLE + (fine ? 30 : 0)))
     pool('window', this.geo.box, houses * 64, false)
+    if (fine) {
+      pool('trim', this.geo.box, houses * TRIM, false)
+      pool('grass', this.geo.cone, TUFTS * 3, false); pool('pebble', this.geo.rock, PEBBLES, false)
+      this.pools.get('grass')!.count = this.pools.get('pebble')!.count = 0
+      this.scatter(t)
+    }
     this.sync()
+  }
+
+  /** Matas y guijarros, que no estorban a nadie: fuera de los caminos y de las casas, y con piedras en las cunetas. */
+  private scatter(t: Terrain) {
+    const area = BOARD.width * BOARD.depth, houses = t.props.filter(p => p.kind === 'house')
+    this.tone.setScalar(1)
+    const free = (x: number, z: number) => Math.abs(x) < HALF_X - 0.4 && Math.abs(z) < HALF_Z - 0.4 && !houses.some(p => Math.abs(x - p.x) < p.hw + 0.5 && Math.abs(z - p.z) < p.hd + 0.5)
+    const spot = (k: number, a: number) => [(hash(k, a) - 0.5) * BOARD.width, (hash(k, a + 1) - 0.5) * BOARD.depth]
+    for (let k = 0; k < Math.min(TUFTS, area / 7); k++) {
+      const [x, z] = spot(k, 21)
+      if (!free(x, z) || t.onRoad(x, z)) continue
+      const y = t.height(x, z), s = 0.6 + hash(k, 23) * 0.7
+      this.tone.setScalar(0.85 + hash(k, 24) * 0.2)
+      for (let j = 0; j < 3; j++) { const a = hash(k, 25) * 6.28 + j * 2.1; this.put('grass', x + Math.cos(a) * 0.09 * s, y + 0.13 * s, z + Math.sin(a) * 0.09 * s, 0.045 * s, 0.34 * s, 0.045 * s, 0, Math.sin(a) * 0.35, -Math.cos(a) * 0.35) }
+    }
+    const pebble = (x: number, z: number, k: number) => {
+      const s = 0.05 + hash(k, 27) * 0.1
+      this.tone.setScalar(0.8 + hash(k, 28) * 0.25)
+      this.put('pebble', x, t.height(x, z) + s * 0.2, z, s * 1.4, s, s, hash(k, 29) * 6.28)
+    }
+    for (let k = 0; k < Math.min(PEBBLES / 3, area / 18); k++) { const [x, z] = spot(k, 31); if (free(x, z)) pebble(x, z, k) }
+    let k = 9000
+    for (const r of t.roads) for (let i = 1; i < r.pts.length; i++) {
+      const a = r.pts[i - 1], b = r.pts[i], dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz) || 1
+      for (let d = 0; d < l; d += 0.9, k++) for (const s of [-1, 1]) {
+        const o = s * (r.w / 2 + hash(k, s + 41) * 0.35), u = (d + hash(k, s + 43) * 0.8) / l, x = a.x + dx * u - (dz / l) * o, z = a.z + dz * u + (dx / l) * o
+        if (free(x, z)) pebble(x, z, k + s * 0.5)
+      }
+    }
   }
 
   /** Vuelve a leer el estado de los objetos y olvida las caídas a medias. */
@@ -203,15 +262,27 @@ export class Land {
   }
 
   private write() {
-    for (const m of this.pools.values()) m.count = 0
+    for (const [name, m] of this.pools) if (name !== 'grass' && name !== 'pebble') m.count = 0
     for (const p of this.terrain!.props) {
       this.tone.setScalar(p.charred ? 0.12 : 1)
       if (p.kind === 'tree') this.tree(p)
+      else if (p.kind === 'rock' && this.fine) this.boulder(p)
       else if (p.kind === 'rock') this.put('rock', p.x, p.y + p.h * 0.25, p.z, p.r * 1.08, p.h * 0.8, p.r * 1.08, p.rot, 0.2)
       else if (p.down) this.ruin(p)
       else this.house(p)
     }
     for (const m of this.pools.values()) m.instanceMatrix.needsUpdate = m.instanceColor!.needsUpdate = true
+  }
+
+  /** La roca y las que se le han desprendido; ninguna sobresale de lo que estorba la grande. */
+  private boulder(p: Prop) {
+    this.put('rock', p.x, p.y + p.h * 0.25, p.z, p.r * 1.04, p.h * 0.8, p.r * 1.04, p.rot, 0.2)
+    const char = this.tone.r
+    for (let k = 0; k < 6; k++) {
+      const a = p.rot + k * 1.05 + hash(k, p.x) * 0.7, top = k > 3, s = p.r * (top ? 0.42 : 0.2 + hash(p.z, k) * 0.16), d = p.r * (top ? 0.4 : 1.02 - s / p.r * 0.5)
+      this.tone.setScalar(char * (0.82 + hash(k, p.z) * 0.3))
+      this.put('rock', p.x + Math.cos(a) * d, p.y + (top ? p.h * 0.62 : s * 0.35), p.z + Math.sin(a) * d, s, s * 0.8, s, a, 0.3, a)
+    }
   }
 
   private tree(p: Prop) {
@@ -231,6 +302,24 @@ export class Land {
       mesh.setColorAt(mesh.count, this.tone)
       mesh.setMatrixAt(mesh.count++, this.m.compose(this.v, this.q, this.s.set(sx, sy, sx)))
     }
+    if (this.fine) {
+      part('trunk', p.h * 0.2, 0.36, p.h * 0.5, p.rot); part('trunk', p.h * 0.05, 0.52, p.h * 0.12, p.rot + 0.5)
+      if (p.charred) part('trunk', p.h * 0.6, 0.18, p.h * 0.7, p.rot)
+      /** Rama o raíz: sale del tronco a la altura `up`, hacia `yaw`. */
+      const mesh = this.pools.get('trunk')!, twig = (up: number, yaw: number, pitch: number, l: number, t: number) => {
+        const c = Math.cos(pitch)
+        this.v.set(Math.sin(yaw) * c * l * 0.5, up - Math.sin(pitch) * l * 0.5, Math.cos(yaw) * c * l * 0.5).applyQuaternion(this.lean)
+        this.v.x += p.x; this.v.y += p.y + (a > 1 ? 0.2 : 0); this.v.z += p.z
+        this.q.setFromEuler(this.e.set(pitch, yaw, 0, 'YXZ')).premultiply(this.lean); this.e.order = 'XYZ'
+        mesh.setColorAt(mesh.count, this.tone)
+        mesh.setMatrixAt(mesh.count++, this.m.compose(this.v, this.q, this.s.set(t, t, l)))
+      }
+      for (let k = 0; k < 4; k++) twig(0.16, p.rot + k * 1.57 + hash(p.x, k) * 0.6, 0.2, 0.62, 0.15)
+      if (p.charred) for (let k = 0; k < 5; k++) twig(p.h * (0.24 + k * 0.13), p.rot + k * 2.4, -0.45, p.h * 0.24, 0.1)
+      const c = this.tone.r
+      if (!p.charred) TIERS.forEach(([up, wide, high, turn], k) => { this.tone.setScalar(c * (0.9 + k * 0.035 + hash(p.x, p.z + k) * 0.05)); part('leaf', p.h * up, r * wide, p.h * high, p.rot + turn) })
+      return
+    }
     part('trunk', p.h * 0.17, 0.42, p.h * 0.4, p.rot)
     part('leaf', p.h * 0.52, r, p.h * 0.5, p.rot)
     part('leaf', p.h * 0.79, r * 0.72, p.h * 0.42, p.rot + 0.5)
@@ -244,6 +333,22 @@ export class Land {
     for (const s of [-1, 1])
       if (alongX) this.put('roof', p.x, cy, p.z + (s * out) / 2, long + 0.7, 0.22, l, 0, s * a)
       else this.put('roof', p.x + (s * out) / 2, cy, p.z, l, 0.22, long + 0.7, 0, 0, -s * a)
+    if (!this.fine) return
+    const c = this.tone.r, place = (name: Pool, u: number, h: number, v: number, su: number, sh: number, sv: number, pitch = 0) => // u: a través de la cumbrera; v: a lo largo
+      alongX ? this.put(name, p.x + v, h, p.z + u, sv, sh, su, 0, pitch) : this.put(name, p.x + u, h, p.z + v, su, sh, sv, 0, 0, -pitch)
+    place('roof', 0, y + rise + 0.16, 0, 0.34, 0.2, long + 0.8) // cumbrera
+    const rows = Math.max(3, Math.round(l / 0.5))
+    for (const s of [-1, 1]) for (let k = 0; k < Math.min(9, rows); k++) { // hiladas de tejas
+      const u = ((k + 0.5) / Math.min(9, rows)) * out
+      this.tone.setScalar(c * (k % 2 ? 0.84 : 0.95))
+      place('trim', s * u, y + rise - u * Math.tan(a) + 0.24, 0, 0.12, 0.07, long + 0.72, s * a)
+    }
+    this.tone.setScalar(c)
+    if (hash(p.x, p.z) > 0.25) { // chimenea
+      const v = (hash(p.z, p.x) > 0.5 ? 1 : -1) * long * 0.28, u = half * 0.4, h = y + rise - u * Math.tan(a)
+      place('wall', u, h + 0.45, v, 0.55, 1.5, 0.55); place('roof', u, h + 1.22, v, 0.72, 0.14, 0.72); place('window', u, h + 1.32, v, 0.32, 0.1, 0.32)
+    }
+    for (const s of [-1, 1]) { place('window', 0, y + rise * 0.38, s * long / 2, 0.42, 0.42, 0.1); place('trim', 0, y + rise * 0.38 - 0.27, s * (long / 2 + 0.04), 0.62, 0.09, 0.14) } // ventanuco del desván
   }
 
   private house(p: Prop) {
@@ -266,6 +371,7 @@ export class Land {
     } else if (p.gable) this.gable(p, p.y + top, p.gable)
     else this.put('roof', p.x, p.y + p.h - 0.2, p.z, p.hw * 2 + 0.5, 0.4, p.hd * 2 + 0.5)
 
+    if (this.fine) this.adorn(p, top)
     const floors = Math.max(1, Math.floor((top + 0.4) / 2.4))
     for (let f = 0; f < floors; f++) {
       const y = p.y + 1.6 + f * 2.4
@@ -277,9 +383,42 @@ export class Land {
           const h = door ? 2 : 1.1, cy = door ? p.y + 1 : y
           if (alongX) this.put('window', p.x + o, cy, p.z + s * depth, 0.8, h, 0.12)
           else this.put('window', p.x + s * depth, cy, p.z + o, 0.12, h, 0.8)
+          if (this.fine) this.casement(alongX ? p.x + o : p.x + s * depth, cy, alongX ? p.z + s * depth : p.z + o, h, s, alongX, door)
         }
       }
     }
+  }
+
+  /** Marco, parteluz, alféizar y contraventanas; o el dintel, el picaporte y el escalón de la puerta. */
+  private casement(x: number, y: number, z: number, h: number, out: number, alongX: boolean, door: boolean) {
+    const c = this.tone.r, bar = (name: Pool, tone: number, u: number, v: number, w: number, tall: number, deep: number, off = 0) => {
+      this.tone.setScalar(c * tone)
+      alongX ? this.put(name, x + u, y + v, z + out * off, w, tall, deep) : this.put(name, x + out * off, y + v, z + u, deep, tall, w)
+    }
+    for (const s of [-1, 1]) bar('trim', 1, s * 0.44, 0, 0.1, h + 0.1, 0.2)
+    bar('trim', 1, 0, h / 2 + 0.04, 0.98, 0.1, 0.22)
+    if (door) { bar('trim', 0.45, 0.24, -0.05, 0.08, 0.08, 0.24); bar('trim', 0.55, 0, 0.35, 0.78, 0.05, 0.16); bar('trim', 0.55, 0, -0.45, 0.78, 0.05, 0.16); bar('wall', 0.86, 0, -h / 2 + 0.07, 1.2, 0.16, 0.55, 0.25) }
+    else {
+      bar('trim', 1, 0, 0, 0.06, h, 0.17); bar('trim', 1, 0, 0.1, 0.8, 0.06, 0.17)
+      bar('trim', 0.95, 0, -h / 2 - 0.04, 1.08, 0.09, 0.34)
+      for (const s of [-1, 1]) { bar('trim', 0.72, s * 0.68, 0, 0.36, h, 0.17); bar('trim', 0.6, s * 0.68, h * 0.28, 0.3, 0.05, 0.2); bar('trim', 0.6, s * 0.68, -h * 0.28, 0.3, 0.05, 0.2) }
+    }
+    this.tone.setScalar(c)
+  }
+
+  /** Zócalo, esquinas y franja entre plantas. */
+  private adorn(p: Prop, top: number) {
+    const c = this.tone.r, w = p.hw * 2, d = p.hd * 2
+    this.tone.setScalar(c * 0.82); this.put('trim', p.x, p.y + 0.18, p.z, w + 0.14, 0.42, d + 0.14)
+    this.tone.setScalar(c * 0.9)
+    for (const a of [-1, 1]) for (const b of [-1, 1]) this.put('trim', p.x + a * (p.hw - 0.1), p.y + top / 2, p.z + b * (p.hd - 0.1), 0.28, top, 0.28)
+    for (let y = 2.75; y < top - 0.5; y += 2.4) this.put('trim', p.x, p.y + y, p.z, w + 0.1, 0.1, d + 0.1)
+    if (!p.broken && !p.gable) { // azotea con pretil y trampilla
+      const y = p.y + p.h + 0.12
+      for (const s of [-1, 1]) { this.put('trim', p.x, y, p.z + s * (p.hd + 0.12), w + 0.5, 0.34, 0.2); this.put('trim', p.x + s * (p.hw + 0.12), y, p.z, 0.2, 0.34, d + 0.5) }
+      this.put('wall', p.x + p.hw * 0.4, y, p.z - p.hd * 0.3, 0.9, 0.5, 0.9)
+    }
+    this.tone.setScalar(c)
   }
 
   private ruin(p: Prop) {
@@ -295,6 +434,12 @@ export class Land {
       const x = p.x + a * (p.hw + 0.9), z = p.z + b * (p.hd + 0.9)
       this.put(k % 3 ? 'wall' : 'roof', x, this.terrain!.height(x, z) + 0.12 + mid * 0.5, z,
         s, 0.25 + hash(k, p.z) * 0.5, s * (0.5 + hash(p.z, k) * 0.6), hash(k, 3) * 6.28, (hash(k, 5) - 0.5) * 0.9, (hash(k, 7) - 0.5) * 0.7)
+    }
+    if (!this.fine) return
+    for (let k = 0; k < RUBBLE * 2; k++) { // ladrillos sueltos, y vigas que asoman
+      const a = hash(p.x - k, p.z + 5) * 2 - 1, b = hash(p.z - k, p.x + 6) * 2 - 1, x = p.x + a * (p.hw + 1), z = p.z + b * (p.hd + 1), y = this.terrain!.height(x, z), beam = k < 8, s = 0.16 + hash(k, 13) * 0.16
+      if (beam) this.put('trunk', x * 0.4 + p.x * 0.6, y + 0.7, z * 0.4 + p.z * 0.6, 0.18, 0.18, 1.6 + hash(k, 14) * 1.6, hash(k, 15) * 6.28, (hash(k, 16) - 0.5) * 1.3)
+      else this.put('wall', x, y + s * 0.3, z, s * 1.6, s * 0.7, s, hash(k, 17) * 6.28, (hash(k, 18) - 0.5) * 0.6)
     }
   }
 }

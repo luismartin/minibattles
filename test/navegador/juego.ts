@@ -64,7 +64,7 @@ export async function option(page: Page, sel: string) {
   if (await page.locator('#bar').isVisible()) await page.click('#burger')
 }
 /** Elige el detalle de los soldados en los ajustes, desde donde se esté. */
-export async function detail(page: Page, level: 'sencillo' | 'figuras' | 'vestidos') {
+export async function detail(page: Page, level: 'sencillo' | 'figuras' | 'vestidos' | 'detallados') {
   if (await page.locator('#burger').isVisible()) await page.click('#burger')
   await page.locator('.gear').filter({ visible: true }).first().click()
   await page.selectOption('#level', level)

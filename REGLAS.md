@@ -151,13 +151,16 @@ Todo lo que se ha pedido para Minibattles. Cada regla tiene al menos una prueba 
 
 ## Vista y rendimiento
 
-- **R37** Zoom con la rueda o pellizcando, ni demasiado cerca ni demasiado lejos. Con los soldados vestidos deja acercarse el doble.
+- **R37** Zoom con la rueda o pellizcando, ni demasiado cerca ni demasiado lejos. Con los soldados vestidos deja acercarse el doble, y con los detallados, el triple.
 - **R38** El tablero se puede girar, y sigue el movimiento de los dedos o del ratón.
 - **R42** La batalla aprovecha la pantalla en cualquier tamaño de tablero: al empezar, la cámara encuadra a los ejércitos.
 - **R43** Al lanzar la batalla, el escenario llena la ventana, sea cual sea su forma: la cámara gira y se acerca lo necesario, y se reajusta si la ventana cambia. Si el usuario mueve la cámara, manda él.
 - **R66** Los soldados, también los jinetes, son figuras de bloques con cabeza, brazos y piernas, y sus gestos muestran lo que hacen: andar, batirse, cubrirse con el escudo, tensar el arco, cojear o caer. El cuerpo entero es del color de su bando. De lejos se simplifican.
-- **R67** El detalle de los soldados se elige en los ajustes, también en plena batalla, y se recuerda: «Sencillo», una barra por soldado; «Figuras», el de partida; y «Vestidos». Cambiarlo no altera la batalla.
+- **R67** El detalle de los soldados se elige en los ajustes, también en plena batalla, y se recuerda: «Sencillo», una barra por soldado; «Figuras», el de partida; «Vestidos»; y «Detallados». Cambiarlo no altera la batalla.
 - **R68** Vestidos llevan piel, pelo, ropa, tocado y calzado de la época de su arma, distintos dentro de una misma tropa. El torso y las mangas son del color de su bando. Quien saca el cuchillo no se cambia de ropa.
 - **R69** De cerca, los vestidos muestran en la cara lo que les pasa: ira al batirse, adrenalina a la carga, puntería, miedo al huir, dolor, agonía, muerte y alegría al ganar.
 - **R78** Se ve quién está agotado, con cualquier detalle: se encorva y jadea, parado baja el arma y, vestido, también se le nota en la cara. Al que está a punto de huir se le ve echarse atrás y temblar, con cara de miedo.
+- **R115** Los detallados son como los vestidos, con más piezas: codos, rodillas, manos, nariz, orejas y el equipo de su época. Las armas y los escudos tienen partes de distinto material. Miden lo mismo, y el torso y las mangas siguen siendo del color de su bando.
+- **R116** Con «Detallados» también ganan piezas los animales, con jinete o sin él, la artillería, los proyectiles, las explosiones, el fuego, el humo y el escenario. Con los demás niveles, todo eso se ve como siempre.
+- **R117** «Detallados» se mantiene fluido: si se ven demasiados soldados a la vez, baja un escalón para todos por igual hasta que uno se acerca. En móviles y tabletas lo hace con menos soldados.
 - **R39** Mueve miles de soldados con fluidez.
