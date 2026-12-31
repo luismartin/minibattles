@@ -189,6 +189,40 @@ test.describe('capturas', () => {
     await matches(page, info, `mando-${level}`)
   })
 
+  test('R94 sin armadura, con ligera y con pesada, vestidos', async ({ page }, info) => {
+    await open(page, { still: true })
+    await detail(page, 'vestidos')
+    await pose(page, 'Llanura', ['espada', 'garrote', 'rifle', 'metralleta'].flatMap((weapon): Troop[] => (['none', 'light', 'heavy'] as const).map(armor => ({ team: weapon === 'garrote' || weapon === 'rifle' ? 1 : 0, weapon, armor, count: 2, x: 0, z: 0 }))), { zoom: 9 })
+    await put(page, s => {
+      window.mb.view.yaw = 0.3; window.mb.view.pitch = 0.45; window.mb.view.look.set(0, 0.6, 0)
+      s.time = 0.4
+      const rows = ['espada', 'garrote', 'rifle', 'metralleta'], seen: Record<number, number> = {}
+      for (let i = 0; i < s.n; i++) {
+        const q = s.cfg.squads[s.squad[i]], k = seen[s.squad[i]] = (seen[s.squad[i]] ?? -1) + 1
+        s.x[i] = s.px[i] = s.armor[i] * 4 - 4 + (k - 0.5) * 1.5; s.z[i] = s.pz[i] = (rows.indexOf(q.weapon) - 1.5) * 2.4
+        s.heading[i] = 0.3; s.cool[i] = 9
+      }
+    })
+    await matches(page, info, 'armaduras-vestidos')
+  })
+
+  test('R94 sin armadura, con ligera y con pesada, en figuras', async ({ page }, info) => {
+    await open(page, { still: true })
+    await detail(page, 'figuras')
+    await pose(page, 'Llanura', ['espada', 'garrote', 'rifle', 'metralleta'].flatMap((weapon): Troop[] => (['none', 'light', 'heavy'] as const).map(armor => ({ team: weapon === 'garrote' || weapon === 'rifle' ? 1 : 0, weapon, armor, count: 2, x: 0, z: 0 }))), { zoom: 9 })
+    await put(page, s => {
+      window.mb.view.yaw = 0.3; window.mb.view.pitch = 0.45; window.mb.view.look.set(0, 0.6, 0)
+      s.time = 0.4
+      const rows = ['espada', 'garrote', 'rifle', 'metralleta'], seen: Record<number, number> = {}
+      for (let i = 0; i < s.n; i++) {
+        const q = s.cfg.squads[s.squad[i]], k = seen[s.squad[i]] = (seen[s.squad[i]] ?? -1) + 1
+        s.x[i] = s.px[i] = s.armor[i] * 4 - 4 + (k - 0.5) * 1.5; s.z[i] = s.pz[i] = (rows.indexOf(q.weapon) - 1.5) * 2.4
+        s.heading[i] = 0.3; s.cool[i] = 9
+      }
+    })
+    await matches(page, info, 'armaduras-figuras')
+  })
+
   test('R89 agachados bajo el fuego, junto a los que no lo están', async ({ page }, info) => {
     await open(page, { still: true })
     await detail(page, 'vestidos')

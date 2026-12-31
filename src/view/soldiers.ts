@@ -3,10 +3,10 @@ import { DT, St, type Sim } from '../sim/sim'
 import type { Terrain } from '../sim/terrain'
 import { KNIFE, WEAPONS } from '../sim/weapons'
 import { dismay, FACES, GAPING, mood, Mood, weariness } from './faces'
-import { EYE, LIPS, MOUTH, TEETH, wardrobe, type Piece, type RGB } from './outfits'
+import { EYE, LIPS, MOUTH, STEEL, TEETH, wardrobe, type Piece, type RGB } from './outfits'
 
 /** Piezas por soldado además del tronco, como mucho: cabeza, brazos, piernas y carcaj; y vestidos, manos, calzado, prendas y cara. */
-export const DRESSED = 32
+export const DRESSED = 36
 /** Objetos en las manos: el arma y, con el arco, la flecha; y el asta de quien lleva el estandarte. */
 export const HELD = 3
 
@@ -209,6 +209,9 @@ export function drawSoldiers(sim: Sim, a: number, T: Terrain, colors: THREE.Colo
       }
       if (close) for (const p of wear.body) if (!b || p[1] > 0) put(p, 0, 0)
     }
+    // Vestido y de cerca, la armadura es parte de la ropa; si no, un casco de acero, y con la pesada también peto.
+    if (sim.armor[i] && !(full && wear)) { tint(STEEL); block(out.limbs, limbs++, 0, TRUNK + HEAD * 0.86, 0, 0, nod, bar ? 0.66 : 0.4, 0.2, bar ? 0.46 : 0.4) }
+    if (sim.armor[i] === 2 && !(close && full)) { tint(STEEL); block(out.limbs, limbs++, 0, 0.38, 0, 0, 0, full ? 0.54 : 0.65, 0.38, full ? 0.36 : bar ? 0.46 : 0.4) }
     if (sim.rank[i] === 1) { // el oficial: penacho dorado y capa clara, que se ven de lejos
       const top = TRUNK + HEAD
       tint(GOLD); block(out.limbs, limbs++, 0, top + 0.2, -0.04, 0, nod, 0.14, 0.42, bar ? 0.5 : 0.42)

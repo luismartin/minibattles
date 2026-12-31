@@ -13,7 +13,7 @@ export interface Sabotage {
   into: string
 }
 
-const SIM = 'src/sim/sim.ts', LAND = 'src/sim/terrain.ts', ARMS = 'src/sim/weapons.ts', MOUNT = 'src/sim/mounts.ts', RANKS = 'src/sim/formation.ts'
+const SIM = 'src/sim/sim.ts', LAND = 'src/sim/terrain.ts', ARMS = 'src/sim/weapons.ts', PLATE = 'src/sim/armor.ts', MOUNT = 'src/sim/mounts.ts', RANKS = 'src/sim/formation.ts'
 const BOARD = 'src/sim/board.ts', MAIN = 'src/main.ts', PRE = 'src/presets.ts', DEMO = 'src/demo.ts', CSS = 'src/style.css'
 const VIEW = 'src/view/scene.ts', MEN = 'src/view/soldiers.ts', SCAPE = 'src/view/land.ts', HAND = 'src/view/controls.ts', ANIMAL = 'src/view/beasts.ts', OUTFIT = 'src/view/outfits.ts', FACE = 'src/view/faces.ts'
 
@@ -157,6 +157,17 @@ const LIST: [rule: string, what: string, file: string, find: string, into: strin
   ['R48', 'las flechas son mucho más dañinas', ARMS, "kind: 'arc', range: 62, damage: 44, lethal: 0.08", "kind: 'arc', range: 62, damage: 130, lethal: 0.6"],
   ['R49', 'se dispara a quien se bate con un compañero', SIM, "if (w.kind !== 'blast' && this.mate[t] >= 0) {", 'if (this.tick < 0) {'],
   ['R49', 'ningún arquero saca el cuchillo', SIM, "const hand = w.kind === 'arc' && !m", 'const hand = false'],
+  ['R91', 'la armadura no protege', SIM, 'damage *= through; lethal *= through', ''],
+  ['R91', 'la ligera protege como la pesada', PLATE, 'stop: 0.25', 'stop: 0.45'],
+  ['R91', 'todas las armas la atraviesan por igual', SIM, 'ARMOR[this.armor[i]].stop * (1 - pierce)', 'ARMOR[this.armor[i]].stop'],
+  ['R91', 'no protege de las flechas', SIM, "y < this.y[hit] ? 'beast' : 'rider', w.pierce)", "y < this.y[hit] ? 'beast' : 'rider')"],
+  ['R92', 'la armadura no frena', SIM, 'speed *= 1 - (1 - ARMOR[this.armor[i]].speed) *', 'speed *= 1 - 0 *'],
+  ['R92', 'la armadura no cansa', SIM, 'k *= ARMOR[this.armor[i]].tire * (', 'k *= ('],
+  ['R93', 'elegir armadura no hace nada', MAIN, 'q.armor = plate.value as ArmorId; ', ''],
+  ['R93', 'los artilleros también la llevan', RANKS, 'isEngine(q.weapon) ? 0 : Math.max', 'false ? 0 : Math.max'],
+  ['R94', 'de lejos no se distingue la armadura', MEN, 'if (sim.armor[i] && !(full && wear))', 'if (sim.armor[i] > 9)'],
+  ['R94', 'no se distingue la pesada de la ligera', MEN, 'if (sim.armor[i] === 2 && !(close && full))', 'if (sim.armor[i] > 9)'],
+  ['R94', 'se visten todos sin armadura', OUTFIT, 'export function dress(weapon: string, k: number, armor = 0): Outfit {', 'export function dress(weapon: string, k: number, armor = 0): Outfit {\n  armor = 0'],
   ['R89', 'las balas que no dan no agachan', SIM, 'if (w.daunt && off < NEARMISS', 'if (w.daunt && off < 0'],
   ['R89', 'las balas agachan a todo el que está cerca de la línea, por lejos que pasen', SIM, 'const NEARMISS = 1.8', 'const NEARMISS = 8'],
   ['R89', 'las explosiones solo agachan a quien hieren', SIM, 'const SHOCK = 2.2', 'const SHOCK = 1'],
@@ -214,7 +225,7 @@ const LIST: [rule: string, what: string, file: string, find: string, into: strin
   ['R30', 'el animal muere con su jinete', SIM, 'b.rider = -1; b.vx = this.vx[i]', 'b.dead = true; b.rider = -1; b.vx = this.vx[i]'],
   ['R30', 'el golpe al animal también lo recibe el jinete', SIM, 'this.hurtBeast(b, damage * (0.5 + this.rnd())); return }', 'this.hurtBeast(b, damage * (0.5 + this.rnd())) }'],
   ['R31', 'los de a pie hieren sobre todo al jinete', MOUNT, 'cover: 0.82', 'cover: 0.2'],
-  ['R31', 'las flechas dan sobre todo al animal', SIM, "y < this.y[hit] ? 'beast' : 'rider')", "'beast')"],
+  ['R31', 'las flechas dan sobre todo al animal', SIM, "y < this.y[hit] ? 'beast' : 'rider', w.pierce)", "'beast', w.pierce)"],
   ['R32', 'con el animal muerto se sigue cabalgando', SIM, 'if (b.rider >= 0 && b.hp <= b.kind.hp * b.kind.panic) this.unseat(b.rider)', ''],
   ['R32', 'el jinete caído ya no lucha', SIM, 'this.air[i] = 1; this.vy[i] = 2.5\n', 'this.air[i] = 1; this.vy[i] = 2.5; this.state[i] = Math.max(this.state[i], St.Wounded)\n'],
   ['R40', 'el animal suelto da bandazos', SIM, 'if (this.rnd() < DT / 2) b.aim += this.rnd() * 1.2 - 0.6', 'b.aim = b.heading + (this.tick % 8 < 4 ? 1 : -1)'],
@@ -260,8 +271,8 @@ const LIST: [rule: string, what: string, file: string, find: string, into: strin
   ['R67', 'el nivel sencillo sigue dibujando figuras', VIEW, "? 'bar' :", "? 'figure' :"],
   ['R67', 'la barra es más baja que la figura', MEN, 'top = bar ? TRUNK + HEAD : TRUNK', 'top = TRUNK'],
   ['R68', 'la cabeza es del color del bando', MEN, 'if (wear) tint(wear.skin); else paint(1)', 'paint(1)'],
-  ['R68', 'todos visten como campesinos', OUTFIT, 'dress(sim.cfg.squads[sim.squad[i]].weapon, i)', "dress('punos', i)"],
-  ['R68', 'todos los de una tropa visten igual', OUTFIT, 'sim.squad[i]].weapon, i)', 'sim.squad[i]].weapon, 1)'],
+  ['R68', 'todos visten como campesinos', OUTFIT, 'dress(sim.cfg.squads[sim.squad[i]].weapon, i,', "dress('punos', i,"],
+  ['R68', 'todos los de una tropa visten igual', OUTFIT, 'sim.squad[i]].weapon, i,', 'sim.squad[i]].weapon, 1,'],
   ['R68', 'no llevan nada en la cabeza', MEN, 'const many = close ? wear.head.length : wear.bold', 'const many = 0'],
   ['R68', 'el torso no es del color del bando', MEN, 'out.trunkColor[o] = r; out.trunkColor[o + 1] = g; out.trunkColor[o + 2] = bl\n', 'if (outfits) out.trunkColor[o] = out.trunkColor[o + 1] = out.trunkColor[o + 2] = 0.3; else { out.trunkColor[o] = r; out.trunkColor[o + 1] = g; out.trunkColor[o + 2] = bl }\n'],
   ['R69', 'todos ponen siempre la misma cara', MEN, 'moods ? moods(i) : mood(sim, i, hit, speed)', 'moods ? moods(i) : Mood.Calm'],

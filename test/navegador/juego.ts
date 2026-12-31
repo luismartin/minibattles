@@ -92,13 +92,13 @@ export const spot = (page: Page, x: number, y: number, z: number) => page.evalua
   return { x: r.left + ((p.x + 1) / 2) * r.width, y: r.top + ((1 - p.y) / 2) * r.height }
 }, [x, y, z])
 
-export interface Troop { team: 0 | 1; weapon: string; count: number; x: number; z: number; mount?: 'horse' | 'elephant'; shield?: boolean; lead?: boolean; wide?: number }
+export interface Troop { team: 0 | 1; weapon: string; count: number; x: number; z: number; mount?: 'horse' | 'elephant'; shield?: boolean; lead?: boolean; armor?: 'none' | 'light' | 'heavy'; wide?: number }
 /** Prepara un terreno y unas tropas cualesquiera, sin empezar la batalla: nada se mueve, así que se puede posar a cada soldado. */
 export async function pose(page: Page, land: string, troops: Troop[], camera: { x?: number; z?: number; zoom?: number } = {}) {
   await page.selectOption('#land', land)
   await page.evaluate(([troops, cam]) => {
     const { mb } = window, wide = (t: Troop) => (t.wide ?? t.count) / 2
-    mb.squads.splice(0, Infinity, ...troops.map((t, id): Squad => ({ id: id + 1000, team: t.team, weapon: t.weapon, count: t.count, mount: t.mount, shield: t.shield, lead: t.lead, rect: { x0: t.x - 0.5, x1: t.x + 0.5, z0: t.z - wide(t), z1: t.z + wide(t) } })))
+    mb.squads.splice(0, Infinity, ...troops.map((t, id): Squad => ({ id: id + 1000, team: t.team, weapon: t.weapon, count: t.count, mount: t.mount, shield: t.shield, lead: t.lead, armor: t.armor, rect: { x0: t.x - 0.5, x1: t.x + 0.5, z0: t.z - wide(t), z1: t.z + wide(t) } })))
     document.getElementById('ff')!.dispatchEvent(new Event('change')) // vuelve a desplegar
     mb.view.setZoom(cam.zoom ?? 1)
     mb.view.look.set(cam.x ?? 0, 0, cam.z ?? 0)

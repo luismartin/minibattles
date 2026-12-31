@@ -6,7 +6,7 @@ import { Terrain } from '../src/sim/terrain'
 import { KINDS, LIMIT, stage } from '../src/demo'
 
 type Troop = [weapon: string, count: number, mount?: 'horse' | 'elephant', shield?: boolean, extra?: Partial<Squad>]
-const LED = { lead: true }
+const LED = { lead: true }, LIGHT = { armor: 'light' as const }, HEAVY = { armor: 'heavy' as const }
 /** Ejércitos: lo que lleva cada bando, de la primera fila a la última. */
 export const ARMIES: Record<string, [Troop[], Troop[]]> = (() => {
   const same = (...t: Troop[]): [Troop[], Troop[]] => [t, t]
@@ -23,6 +23,17 @@ export const ARMIES: Record<string, [Troop[], Troop[]]> = (() => {
     'mando 200 espadas con / 210 sin': [[['espada', 200, undefined, false, LED]], [['espada', 210]]],
     'mando 200 espadas con / 220 sin': [[['espada', 200, undefined, false, LED]], [['espada', 220]]],
     'mando 100 picas + 150 espadas + 100 arcos con / sin': [[['pica', 100, undefined, false, LED], ['espada', 150, undefined, false, LED], ['arco', 100, undefined, false, LED]], [['pica', 100], ['espada', 150], ['arco', 100]]],
+    'armadura 200 espadas con ligera / 200 sin': [[['espada', 200, undefined, false, LIGHT]], [['espada', 200]]],
+    'armadura 200 espadas con pesada / 200 sin': [[['espada', 200, undefined, false, HEAVY]], [['espada', 200]]],
+    'armadura 200 espadas con ligera / 210 sin': [[['espada', 200, undefined, false, LIGHT]], [['espada', 210]]],
+    'armadura 200 espadas con pesada / 210 sin': [[['espada', 200, undefined, false, HEAVY]], [['espada', 210]]],
+    'armadura 200 espadas con pesada / 220 sin': [[['espada', 200, undefined, false, HEAVY]], [['espada', 220]]],
+    'armadura 200 espadas con ligera / 220 sin': [[['espada', 200, undefined, false, LIGHT]], [['espada', 220]]],
+    'armadura 200 espadas con pesada / 260 sin': [[['espada', 200, undefined, false, HEAVY]], [['espada', 260]]],
+    'armadura 200 espadas con ligera / 200 arcos': [[['espada', 200, undefined, false, LIGHT]], [['arco', 200]]],
+    'armadura 200 espadas con pesada / 200 arcos': [[['espada', 200, undefined, false, HEAVY]], [['arco', 200]]],
+    'armadura 200 picas con pesada / 100 jinetes': [[['pica', 200, undefined, false, HEAVY]], [['espada', 100, 'horse']]],
+    'armadura 100 jinetes con pesada / 100 jinetes': [[['espada', 100, 'horse', false, HEAVY]], [['espada', 100, 'horse']]],
     'duelo 200 espadas / 200 arcos': [[['espada', 200]], [['arco', 200]]],
     'duelo 200 espadas con escudo / 200 arcos': [[['espada', 200, undefined, true]], [['arco', 200]]],
     'duelo 200 picas / 200 arcos': [[['pica', 200]], [['arco', 200]]],
