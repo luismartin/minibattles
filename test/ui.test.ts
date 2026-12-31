@@ -9,6 +9,7 @@ import type { Squad } from '../src/sim/formation'
 import { FLAT, Terrain } from '../src/sim/terrain'
 import { WEAPONS } from '../src/sim/weapons'
 import { LANDS, PRESETS } from '../src/presets'
+import { LIMIT } from '../src/demo'
 import type { View } from '../src/view/scene'
 import { FACES, Mood, mood } from '../src/view/faces'
 import { dress } from '../src/view/outfits'
@@ -753,6 +754,130 @@ describe('figuras de los soldados', () => {
 })
 
 // La última: carga otra copia del juego en la misma página.
+describe('demostración', () => {
+  const home = () => document.querySelector<HTMLButtonElement>('#bar .home')!.click()
+  const slain = (t: number) => { const s = mb.sim; for (let i = 0; i < s.n; i++) if (s.team[i] === t) s.state[i] = St.Dead }
+  const wait = (seconds: number) => { for (let k = 0; k < seconds * 20; k++) tick(50) }
+  /** Lo que el usuario tiene preparado: tropas, tablero, terreno y reglas. */
+  const mine = () => {
+    const { friendlyFire, fleeRatio, escape, pauses } = mb.sim.cfg
+    return JSON.stringify([mb.squads, BOARD, mb.sim.terrain.cfg, { friendlyFire, fleeRatio, escape, pauses }])
+  }
+  const saved = () => JSON.stringify([localStorage.getItem('ajustes'), localStorage.getItem('detalle'), $<HTMLInputElement>('ff').checked, $<HTMLInputElement>('flee').value, ...all<HTMLInputElement>('#pauses input').map(e => e.value)])
+  const begin = () => { home(); $('demo').click() }
+
+  it('R80 desde el menú principal empieza una batalla, y a los 10 segundos de cada final arranca otra', () => {
+    home()
+    expect($('demo').closest('#menu')).toBeTruthy(); expect($('demo').textContent).toBe('Demostración')
+    $('demo').click()
+    expect(document.body.dataset.mode).toBe('battle')
+    let kind = ''
+    for (let round = 0; round < 4; round++) {
+      const s = mb.sim
+      expect($('caption').textContent).not.toBe(kind); kind = $('caption').textContent!
+      wait(1); expect(s.time).toBeGreaterThan(0.5)
+      slain(round % 2); tick(50)
+      expect($('result').hidden).toBe(false)
+      expect($('result').textContent).toContain(`Gana el Bando ${round % 2 ? 'A' : 'B'}`)
+      expect($('countdown').textContent).toBe('Siguiente batalla en 10 s')
+      wait(5); expect($('countdown').textContent).toMatch(/en [56] s/)
+      wait(4.7); expect(mb.sim).toBe(s)
+      wait(0.6); expect(mb.sim).not.toBe(s); expect(mb.sim.winner).toBe(-1); expect($('result').hidden).toBe(true)
+    }
+    home()
+    expect(document.body.dataset.mode).toBe('menu')
+    const s = mb.sim
+    wait(12); expect(mb.sim).toBe(s)
+  })
+
+  it('R80 los 10 segundos son de reloj, aunque la batalla vaya más deprisa', () => {
+    begin()
+    document.querySelector<HTMLButtonElement>('#speed [data-v="4"]')!.click()
+    slain(0); tick(50)
+    const s = mb.sim
+    wait(9); expect(mb.sim).toBe(s)
+    wait(1.5); expect(mb.sim).not.toBe(s)
+    document.querySelector<HTMLButtonElement>('#speed [data-v="1"]')!.click()
+    home()
+  })
+
+  it('R81 en un móvil hay menos soldados', () => {
+    const most = () => { let n = 0; begin(); for (let k = 0; k < 16; k++) { n = Math.max(n, mb.sim.n); $('next').click() } home(); return n }
+    expect(most()).toBeGreaterThan(600)
+    const real = window.matchMedia
+    window.matchMedia = (q => ({ matches: q.includes('coarse') })) as typeof matchMedia
+    try { expect(most()).toBeLessThan(460) } finally { window.matchMedia = real }
+  })
+
+  it('R82 la batalla que se eterniza se da por acabada, y la demostración sigue', () => {
+    begin()
+    const s = mb.sim
+    s.time = LIMIT - 1; tick(50)
+    expect($('result').hidden).toBe(true)
+    wait(1.5)
+    expect(s.winner).toBe(-1); expect($('result').hidden).toBe(false)
+    expect($('result').textContent).toContain('sin vencedor')
+    wait(10.5); expect(mb.sim).not.toBe(s)
+    home()
+  })
+
+  it('R83 al salir, los ajustes y la preparación siguen como estaban', () => {
+    $('play').click()
+    set($<HTMLSelectElement>('size'), '1.5'); set($<HTMLSelectElement>('land'), 'Aldea')
+    set($<HTMLInputElement>('flee'), '4', 'input'); set($<HTMLSelectElement>('level'), 'sencillo')
+    const was = mine(), kept = saved()
+    for (const leave of [home, () => $('back').click()]) {
+      begin()
+      const rules = new Set<string>()
+      for (let k = 0; k < 6; k++) { rules.add(JSON.stringify(mb.sim.cfg.fleeRatio)); expect(mb.view.level).toBe('sencillo'); $('next').click() }
+      expect(rules.size).toBeGreaterThan(2)
+      expect(saved()).toBe(kept)
+      leave()
+      expect(mine()).toBe(was); expect(saved()).toBe(kept)
+    }
+    home(); $('play').click()
+    set($<HTMLSelectElement>('size'), '1'); $('defaults').click()
+  })
+
+  it('R83 si se cambia una regla durante la demostración, desde entonces mandan las del usuario', () => {
+    begin()
+    expect($('demoNote').hidden).toBe(false)
+    set($<HTMLInputElement>('flee'), '5', 'input')
+    for (let k = 0; k < 4; k++) {
+      expect([mb.sim.cfg.fleeRatio, mb.sim.cfg.friendlyFire, mb.sim.cfg.pauses!.arco]).toEqual([5, true, 7])
+      $('next').click()
+    }
+    home(); $('defaults').click()
+    expect($('demoNote').hidden).toBe(true)
+  })
+
+  it('R84 desde el menú de batalla se pausa, también la cuenta atrás, y se pasa a la siguiente', () => {
+    begin()
+    expect($('bar').contains($('next'))).toBe(true); expect($('next').hidden).toBe(false); expect($('back').hidden).toBe(true)
+    let s = mb.sim
+    $('burger').click(); $('next').click()
+    expect(mb.sim).not.toBe(s); expect($('bar').hidden).toBe(true); expect(document.body.dataset.mode).toBe('battle')
+    slain(0); tick(50); wait(3)
+    s = mb.sim
+    $('pause').click()
+    const left = $('countdown').textContent
+    wait(15); expect(mb.sim).toBe(s); expect($('countdown').textContent).toBe(left)
+    $('resume').click(); wait(8); expect(mb.sim).not.toBe(s)
+    slain(0); tick(50); s = mb.sim
+    all<HTMLButtonElement>('#result button')[0].click(); expect(mb.sim).not.toBe(s)
+    // Lo que el usuario tenga abierto no se cierra al cambiar de batalla.
+    document.querySelector<HTMLButtonElement>('#bar .gear')!.click()
+    slain(0); tick(50); s = mb.sim; wait(10.5)
+    expect(mb.sim).not.toBe(s); expect($('settings').hidden).toBe(false)
+    $('closeSettings').click(); home()
+    // Fuera de la demostración, el menú de batalla es el de siempre.
+    $('play').click(); $('start').click()
+    expect($('next').hidden).toBe(true); expect($('back').hidden).toBe(false); expect($('caption').hidden).toBe(true)
+    slain(0); tick(50); expect($('result').textContent).toContain('Volver a preparar')
+    $('back').click()
+  })
+})
+
 it('R71 los ajustes se recuerdan al volver a abrir el juego, y los guardados que no valen se ignoran', async () => {
   const reopen = async () => { vi.resetModules(); await import('../src/main'); const c = (window as unknown as { mb: typeof mb }).mb.sim.cfg; return [c.friendlyFire, c.fleeRatio, c.pauses!.arco] }
   const ff = $<HTMLInputElement>('ff')

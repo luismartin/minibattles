@@ -3,6 +3,7 @@ import { BOARD, setBoard } from '../src/sim/board'
 import { randomLayout, type Squad } from '../src/sim/formation'
 import { Sim, St } from '../src/sim/sim'
 import { Terrain } from '../src/sim/terrain'
+import { KINDS, LIMIT, stage } from '../src/demo'
 
 type Troop = [weapon: string, count: number, mount?: 'horse' | 'elephant', shield?: boolean]
 /** Ejércitos: lo que lleva cada bando, de la primera fila a la última. */
@@ -61,4 +62,15 @@ export function play(army: string, land: string, scale: number, seed: number) {
     if (s.state[i] === St.Gone) gone[k] = (gone[k] ?? 0) + 1
   }
   return { army, land, scale, seed, winner: s.winner, time: Math.round(s.time), start, left, gone, downs }
+}
+
+export const SHOWS = KINDS.map(k => k.name)
+/** Una batalla de la demostración. `margin`: parte del ejército vencedor que sigue en pie; `first`: si gana el primero de su lista. */
+export function playShow(kind: number, most: number, seed: number) {
+  let r = seed * 7919 + kind * 104729 + 1
+  const rnd = () => { r = (r + 0x6d2b79f5) | 0; let t = Math.imul(r ^ (r >>> 15), r | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
+  const show = stage(KINDS[kind], most, rnd), g = show.ground, a = show.scale ** 2, s = new Sim({ squads: show.squads, terrain: new Terrain({ seed: show.seed, relief: g.relief, trees: Math.round(g.trees * a), rocks: Math.round(g.rocks * a), houses: Math.round(g.houses * a) }), ...show.rules, seed })
+  while (s.winner < 0 && s.time < LIMIT) { s.step(); s.tracers.length = s.stuck.length = s.blasts.length = s.wrecks.length = 0 }
+  const c = s.winner === 0 || s.winner === 1 ? s.counts[s.winner] : null
+  return { kind: show.kind, plan: show.plan, land: show.land, scale: show.scale, arms: show.squads.map(q => q.weapon), n: s.n, winner: s.winner, first: s.winner === show.squads[0].team, time: s.time, margin: c ? (c.fight + c.flee) / c.start : 0 }
 }

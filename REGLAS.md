@@ -32,6 +32,14 @@ Todo lo que se ha pedido para Minibattles. Cada regla tiene al menos una prueba 
 - **R72** En batalla, todas las opciones están recogidas tras un botón de menú que las despliega y las repliega, con un engranaje para los ajustes.
 - **R73** Los ajustes que se cambian en plena batalla se notan al momento, sin reiniciarla.
 
+## Demostración
+
+- **R80** El menú principal tiene «Demostración»: empieza una batalla sin pasar por la preparación y, 10 segundos después de cada final, con la cuenta atrás a la vista, arranca otra, hasta que el usuario sale.
+- **R81** Cada batalla sale al azar: tropas, armas, monturas, artillería, escudos, número, terreno, tamaño del tablero, colocación y reglas. Pasan todas las clases antes de repetir una, y nunca hay dos seguidas de la misma clase ni en el mismo terreno. En móviles y tabletas hay menos soldados.
+- **R82** Son batallas reñidas, en las que puede ganar cualquiera de los dos, y ninguna se decide en unos segundos. La que se alarga 4 minutos se da por acabada sin vencedor.
+- **R83** Al salir, los ajustes y la preparación siguen como estaban, y el detalle de los soldados es siempre el elegido. Si durante la demostración se cambia una regla en los ajustes, desde entonces mandan las del usuario.
+- **R84** Desde el menú de batalla se puede pausar, también la cuenta atrás, pasar a la siguiente y salir.
+
 ## Batalla
 
 - **R17** La máquina maneja a todos los soldados; el usuario observa hasta que gana un bando.

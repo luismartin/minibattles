@@ -14,7 +14,7 @@ export interface Sabotage {
 }
 
 const SIM = 'src/sim/sim.ts', LAND = 'src/sim/terrain.ts', ARMS = 'src/sim/weapons.ts', MOUNT = 'src/sim/mounts.ts', RANKS = 'src/sim/formation.ts'
-const BOARD = 'src/sim/board.ts', MAIN = 'src/main.ts', PRE = 'src/presets.ts', CSS = 'src/style.css'
+const BOARD = 'src/sim/board.ts', MAIN = 'src/main.ts', PRE = 'src/presets.ts', DEMO = 'src/demo.ts', CSS = 'src/style.css'
 const VIEW = 'src/view/scene.ts', MEN = 'src/view/soldiers.ts', SCAPE = 'src/view/land.ts', HAND = 'src/view/controls.ts', ANIMAL = 'src/view/beasts.ts', OUTFIT = 'src/view/outfits.ts', FACE = 'src/view/faces.ts'
 
 const LIST: [rule: string, what: string, file: string, find: string, into: string][] = [
@@ -95,7 +95,7 @@ const LIST: [rule: string, what: string, file: string, find: string, into: strin
   ['R74', 'el ajuste no llega a la batalla en marcha', MAIN, 'sim.cfg.escape = escape.checked', ''],
   ['R74', 'de partida no se puede escapar', MAIN, 'escape.checked = r.escape !== false', 'escape.checked = r.escape === true'],
   ['R75', 'los huidos se cuentan como si aún huyeran', MAIN, '${c.flee} huyendo', '${c.flee + c.gone} huyendo'],
-  ['R75', 'sin escapatoria también se muestran los huidos', MAIN, 'escape.checked || c.gone ?', 'true ?'],
+  ['R75', 'sin escapatoria también se muestran los huidos', MAIN, 'sim.cfg.escape !== false || c.gone ?', 'true ?'],
   ['R75', 'el mensaje final no dice cuántos escaparon', MAIN, '...(fled ?', '...(false ?'],
   ['R36', 'con el borde al lado, corren a esconderse', SIM, 'this.escape ? Math.min(28, this.brink(i)) : 28', '28'],
   ['R36', 'el escondido no sigue nunca hacia el borde', SIM, 'const rested = this.escape &&', 'const rested = this.time < 0 &&'],
@@ -251,6 +251,24 @@ const LIST: [rule: string, what: string, file: string, find: string, into: strin
   ['R73', 'en batalla, el daño amigo no cambia hasta la siguiente', MAIN, 'sim.cfg.friendlyFire = ff.checked', ''],
   ['R73', 'en batalla, la cadencia no cambia hasta la siguiente', MAIN, 'sim.retime(w.id, pauses[w.id])', '{}'],
   ['R73', 'cambiar un ajuste reinicia la batalla', MAIN, "if (mode === 'battle') {\n    sim.cfg", "if (mode === 'menu') {\n    sim.cfg"],
+  // Demostración
+  ['R80', '«Demostración» lleva a la preparación', MAIN, "$('demo').onclick = startDemo", "$('demo').onclick = () => setMode('setup')"],
+  ['R80', 'al acabar una batalla no empieza otra', MAIN, 'if (demo.rest <= 0) nextShow()', 'if (demo.rest <= -1e9) nextShow()'],
+  ['R80', 'la siguiente empieza a los 5 segundos', DEMO, 'export const REST = 10', 'export const REST = 5'],
+  ['R80', 'con la batalla acelerada, el descanso es más corto', MAIN, 'stepDemo(real)', 'stepDemo(dt)'],
+  ['R81', 'se repite dos veces seguidas la misma clase', DEMO, 'bag.filter(k => k.name !== last?.kind)', 'bag'],
+  ['R81', 'se repite dos veces seguidas el mismo terreno', DEMO, 'stage(next, most, r, last?.land)', 'stage(next, most, r)'],
+  ['R81', 'el primer ejército es siempre el bando A', DEMO, 'const first = r() < 0.5 ? 0 : 1', 'const first = 0'],
+  ['R81', 'todas las batallas llevan las mismas reglas', DEMO, 'fleeRatio: +between(r, 1.6, 3).toFixed(1)', 'fleeRatio: 2'],
+  ['R81', 'en un móvil hay tantos soldados como en un ordenador', MAIN, '? 450 : 1100', '? 1100 : 1100'],
+  ['R82', 'los elefantes arrasan', DEMO, 'horse: 2.2, elephant: 14', 'horse: 2.2, elephant: 3'],
+  ['R82', 'una batalla interminable para la demostración', MAIN, 'if (sim.winner < 0 && sim.time < LIMIT) return', 'if (sim.winner < 0) return'],
+  ['R83', 'al salir, la preparación se queda con la última batalla de la demostración', MAIN, ';({ squads, land, seed, scale, paths } = demo.own)', ''],
+  ['R83', 'al salir, el tablero se queda del tamaño de la demostración', MAIN, 'setBoard(scale); buildLand()\n}', 'buildLand()\n}'],
+  ['R83', 'las reglas que cambia el usuario solo duran una batalla', MAIN, 'if (demo) demo.tuned = true', ''],
+  ['R84', 'la pausa no detiene la cuenta atrás', MAIN, '    stepDemo(real)\n  }', '  }\n  stepDemo(real)'],
+  ['R84', 'el menú de batalla no deja pasar a la siguiente', MAIN, "$('next').onclick = () => { openBar(false); nextShow() }", ''],
+  ['R84', 'al cambiar de batalla se cierran los ajustes', MAIN, "if (mode === 'battle') { $('result').hidden = true; setPaused(false) } else setMode('battle')", "setMode('battle')"],
   ['R39', 'de lejos también llevan todo el detalle', VIEW, 'if (this.host.clientHeight / h < DETAIL) return () => false', ''],
   ['R39', 'cada soldado mira a todo el tablero', SIM, 'for (let r = Math.max(0, r0 - 1); r <= Math.min(ROWS - 1, r0 + 1); r++)\n      for (let c = Math.max(0, c0 - 1); c <= Math.min(COLS - 1, c0 + 1); c++)', 'for (let r = 0; r < ROWS; r++)\n      for (let c = 0; c < COLS; c++)'],
 ]

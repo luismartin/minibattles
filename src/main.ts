@@ -5,6 +5,7 @@ import { Terrain, type Point } from './sim/terrain'
 import { mountInfo, MOUNTS, type MountId } from './sim/mounts'
 import { KNIFE, WEAPONS } from './sim/weapons'
 import { LANDS, PRESETS, type Land } from './presets'
+import { LIMIT, programme, REST, type Rules } from './demo'
 import { Controls } from './view/controls'
 import { View } from './view/scene'
 import type { Level } from './view/soldiers'
@@ -56,10 +57,11 @@ const room = (q: Squad) => {
 }
 const total = (t: number) => squads.reduce((s, q) => s + (q.team === t ? q.count : 0), 0)
 
-function deploy() {
+/** Coloca a los ejércitos. Sin indicar reglas, valen las de los ajustes. */
+function deploy(rules?: Rules) {
   sim = new Sim({
     squads, terrain, friendlyFire: $<HTMLInputElement>('ff').checked,
-    fleeRatio: +$<HTMLInputElement>('flee').value, escape: $<HTMLInputElement>('escape').checked, pauses: { ...pauses }, seed: (Math.random() * 2 ** 31) | 0,
+    fleeRatio: +$<HTMLInputElement>('flee').value, escape: $<HTMLInputElement>('escape').checked, pauses: { ...pauses }, seed: (Math.random() * 2 ** 31) | 0, ...rules,
   })
   pending = 0
   view.reset()
@@ -232,22 +234,72 @@ function drawScore() {
   sim.counts.forEach((c, t) => {
     scoreCells[t].big.textContent = String(c.fight + c.flee)
     // Si se quita la escapatoria a media batalla, los que ya se habían ido se siguen contando.
-    const gone = escape.checked || c.gone ? `${c.gone} ${c.gone === 1 ? 'huido' : 'huidos'}, ` : ''
+    const gone = sim.cfg.escape !== false || c.gone ? `${c.gone} ${c.gone === 1 ? 'huido' : 'huidos'}, ` : ''
     scoreCells[t].small.textContent = `${c.flee} huyendo, ${gone}${c.wounded + c.dying} heridos, ${c.dead} muertos`.replace(/(\d) /g, '$1\u00a0') // cada cifra, en la misma línea que su palabra
   })
 }
 function showResult() {
   const w = sim.winner, box = $('result')
-  const alive = w < 2 ? sim.counts[w as 0 | 1] : null
+  const alive = w === 0 || w === 1 ? sim.counts[w] : null
   const fled = sim.counts.flatMap((c, t) => (c.gone ? [`${c.gone} del ${NAMES[t]}`] : [])).join(' y ')
   box.style.setProperty('--c', w === 0 ? 'var(--a)' : w === 1 ? 'var(--b)' : '#fff')
   box.replaceChildren(
-    el('strong', { textContent: w === 2 ? 'Nadie queda en pie' : `Gana el ${NAMES[w]}` }),
+    el('strong', { textContent: w < 0 ? 'Se acaba el tiempo sin vencedor' : w === 2 ? 'Nadie queda en pie' : `Gana el ${NAMES[w]}` }),
     el('span', { textContent: `${alive ? `${alive.fight + alive.flee} de ${alive.start} en pie, ` : ''}${Math.round(sim.time)} s de batalla` }),
     ...(fled ? [el('span', { textContent: `Huidos: ${fled}` })] : []),
-    el('button', { textContent: 'Volver a preparar', onclick: () => $('back').click() }),
+    ...(demo
+      ? [el('span', { id: 'countdown', ariaLive: 'off' }), el('button', { textContent: 'Siguiente batalla', onclick: nextShow })]
+      : [el('button', { textContent: 'Volver a preparar', onclick: () => $('back').click() })]),
   )
   box.hidden = false
+}
+
+// ---------------------------------------------------------------- demostración
+
+/** En marcha: lo que tenía preparado el usuario, los segundos que faltan para la siguiente batalla y si ya manda con sus propias reglas. */
+let demo: { draw: ReturnType<typeof programme>; own: { squads: Squad[]; land: Land; seed: number; scale: number; paths: Point[][] }; rest: number | null; tuned: boolean } | null = null
+/** Los móviles y las tabletas mueven menos soldados con fluidez. */
+const crowd = () => (matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 600 ? 450 : 1100)
+
+function showDemo(on: boolean) {
+  for (const id of ['next', 'caption', 'demoNote']) $(id).hidden = !on
+  $('back').hidden = on
+}
+function startDemo() {
+  demo = { draw: programme(), own: { squads, land, seed, scale, paths }, rest: null, tuned: false }
+  showDemo(true)
+  nextShow()
+}
+function nextShow() {
+  if (!demo) return
+  const show = demo.draw(crowd())
+  ;({ squads, ground: land, seed, scale } = show)
+  paths = []
+  demo.rest = null
+  buildLand(); deploy(demo.tuned ? undefined : show.rules); drawScore()
+  $('caption').textContent = `${show.kind}. ${show.land}`
+  // Entre batallas no se cierra lo que el usuario tenga abierto.
+  if (mode === 'battle') { $('result').hidden = true; setPaused(false) } else setMode('battle')
+  fit()
+}
+/** Descansa tras cada final y lanza la siguiente. */
+function stepDemo(real: number) {
+  if (!demo) return
+  if (demo.rest === null) {
+    if (sim.winner < 0 && sim.time < LIMIT) return
+    demo.rest = REST
+    showResult()
+  } else demo.rest -= real
+  if (demo.rest <= 0) nextShow()
+  else $('countdown').textContent = `Siguiente batalla en ${Math.ceil(demo.rest)} s`
+}
+/** Devuelve la preparación a como estaba. Los ajustes no se han tocado. */
+function endDemo() {
+  if (!demo) return
+  ;({ squads, land, seed, scale, paths } = demo.own)
+  demo = null
+  showDemo(false)
+  setBoard(scale); buildLand()
 }
 
 // ---------------------------------------------------------------- ajustes
@@ -262,6 +314,7 @@ level.onchange = () => { setLevel(level.value as Level); remember('detalle', lev
 
 /** Lleva los ajustes a la batalla: a la que está en marcha, sin reiniciarla, o a la que se prepara. */
 function applyRules() {
+  if (demo) demo.tuned = true
   if (mode === 'battle') {
     sim.cfg.friendlyFire = ff.checked
     sim.cfg.fleeRatio = +flee.value
@@ -301,7 +354,9 @@ $('defaults').onclick = () => { setRules(); applyRules(); setLevel('figuras'); r
 // ---------------------------------------------------------------- botones
 
 $('play').onclick = () => setMode('setup')
-for (const b of document.querySelectorAll<HTMLButtonElement>('.home')) b.onclick = () => { setPaving(false); stopDrawing(); deploy(); setMode('menu'); view.unframe() }
+$('demo').onclick = startDemo
+$('next').onclick = () => { openBar(false); nextShow() }
+for (const b of document.querySelectorAll<HTMLButtonElement>('.home')) b.onclick = () => { endDemo(); setPaving(false); stopDrawing(); deploy(); setMode('menu'); view.unframe() }
 for (const b of document.querySelectorAll<HTMLButtonElement>('.gear')) b.onclick = () => { stopDrawing(); setPaving(false); openSettings(true) }
 $('closeSettings').onclick = () => openSettings(false)
 // Con ratón no se queda el foco: si no, la barra espaciadora volvería a abrir el menú en vez de pausar.
@@ -310,7 +365,7 @@ $('resume').onclick = () => setPaused(false)
 $('road').onclick = () => setPaving(!controls.onPath)
 $('unroad').onclick = () => { paths = []; repave() }
 $('start').onclick = () => { setPaving(false); stopDrawing(); deploy(); drawScore(); setMode('battle'); fit() }
-$('back').onclick = () => { deploy(); setMode('setup'); view.unframe() }
+$('back').onclick = () => { endDemo(); deploy(); setMode('setup'); view.unframe() }
 $('center').onclick = fit
 for (const b of document.querySelectorAll<HTMLButtonElement>('.full')) {
   b.hidden = !document.fullscreenEnabled
@@ -384,6 +439,7 @@ function frame(now: number) {
     }
     drawScore()
     if (before < 0 && sim.winner >= 0) showResult()
+    stepDemo(real)
   }
   view.render(sim, mode === 'battle' ? pending / DT : 1, dt)
   requestAnimationFrame(frame)
