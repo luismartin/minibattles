@@ -61,6 +61,7 @@ Todo lo que se ha pedido para Minibattles. Cada regla tiene al menos una prueba 
 - **R64** Si muchos rodean a unos pocos enemigos y la mayoría solo espera, los que sobran acuden a una lucha cercana sensiblemente mayor. Se quedan los suficientes para terminar la primera, y quien lucha en formación cerrada no se mueve.
 - **R76** Luchar y correr cansan, y parar deja recuperar el aliento. Un soldado cansado pega y se defiende peor, va más despacio y huye antes, así que las tropas de refresco aventajan a las agotadas.
 - **R77** Un golpe por el flanco hiere más, asusta más y se salta el escudo; por la espalda, todavía más. En orden abierto, quien acosa a un enemigo ocupado lo rodea buscándole la espalda.
+- **R79** El miedo y el ánimo se contagian a los de alrededor. Quien ve huir y caer a los suyos se asusta y, si no lucha en ventaja, acaba huyendo: la línea se rompe por un punto. Quien ve huir al enemigo se crece, y quien huye y se encuentra arropado por los suyos vuelve a la lucha. El pánico no acaba solo con la batalla.
 
 ## Arqueros
 
@@ -108,5 +109,5 @@ Todo lo que se ha pedido para Minibattles. Cada regla tiene al menos una prueba 
 - **R67** El detalle de los soldados se elige en los ajustes, también en plena batalla, y se recuerda: «Sencillo», una barra por soldado; «Figuras», el de partida; y «Vestidos». Cambiarlo no altera la batalla.
 - **R68** Vestidos llevan piel, pelo, ropa, tocado y calzado de la época de su arma, distintos dentro de una misma tropa. El torso y las mangas son del color de su bando. Quien saca el cuchillo no se cambia de ropa.
 - **R69** De cerca, los vestidos muestran en la cara lo que les pasa: ira al batirse, adrenalina a la carga, puntería, miedo al huir, dolor, agonía, muerte y alegría al ganar.
-- **R78** Se ve quién está agotado, con cualquier detalle: se encorva y jadea, parado baja el arma y, vestido, también se le nota en la cara.
+- **R78** Se ve quién está agotado, con cualquier detalle: se encorva y jadea, parado baja el arma y, vestido, también se le nota en la cara. Al que está a punto de huir se le ve echarse atrás y temblar, con cara de miedo.
 - **R39** Mueve miles de soldados con fluidez.

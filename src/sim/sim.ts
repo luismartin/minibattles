@@ -65,6 +65,13 @@ const RUN = 3.2
 const SPENT = { fight: 0.3, speed: 0.3 }
 /** De frente, por el flanco y por la espalda: cuánto más hiere un golpe, cuánta más guardia quita y cuánto asusta. */
 const ANGLE = { harm: [1, 1.2, 1.4], wear: [1, 1.4, 1.8], fear: [0, 0.3, 0.5] }
+/** Lado de las zonas en que se contagia el ánimo: cada soldado atiende a la suya y a las de al lado. */
+const MOOD = 4
+/** Parte de los de alrededor que ha de huir o caer para que cunda el pánico, y cuánto asusta por segundo. */
+const ALARM = 0.16
+const PANIC = 4
+/** Segundos que pesa en el ánimo la caída de un compañero. */
+const GRIEF = 14
 /** Lado de cada zona en que se compara dónde sobra gente y dónde falta, y hasta dónde se acude a ayudar. */
 const ZONE = 8
 const RELIEF = 50
@@ -105,8 +112,11 @@ export class Sim {
   /** Segundos que lleva sin poder atacar: un arquero, porque los suyos están en medio; en un duelo, porque algo se interpone. */
   private readonly idle: Float32Array
   readonly bout: Uint8Array
-  /** Cansancio: 0 fresco, 1 agotado. Y susto por lo que le acaba de pasar, de 0 a 1. */
+  /** Cansancio: 0 fresco, 1 agotado. Y ánimo: 1, aterrado; 0, sereno; por debajo, crecido. */
   readonly fatigue: Float32Array; readonly dread: Float32Array
+  /** Zonas en que se contagia el ánimo, con un marco vacío alrededor, y cuánto pesan en cada una las bajas recientes de cada bando. */
+  private readonly mcols = Math.ceil(BOARD.width / MOOD) + 2
+  private readonly grief = [0, 1].map(() => new Float32Array(this.mcols * (Math.ceil(BOARD.depth / MOOD) + 2)))
   /** En plena refriega: se abre para poder mover el arma. Y si tiene a un compañero justo delante. */
   private readonly open: Uint8Array; private readonly queue: Uint8Array
   readonly shield: Uint8Array
@@ -309,8 +319,9 @@ export class Sim {
     this.buildGrid()
     if (this.tick % 15 === 0) { this.countGuests(); this.findFray(); this.relieve() }
     if (this.tick % 10 === 1) this.pacing()
-    if (this.winner < 0) this.morale()
-    for (let i = 0; i < this.n; i++) if (this.state[i] < St.Dead || this.air[i]) this.unit(i)
+    if (this.winner < 0) { this.morale(); if (this.tick % 10 === 5) this.spread(10 * DT) }
+    // Unos pasos en un orden y otros en el contrario: si no, el bando que mueve primero tendría ventaja. No vale alternar sin más, porque lo que ocurre cada diez pasos caería siempre en el mismo.
+    for (let k = 0; k < this.n; k++) { const i = (this.tick + Math.floor(this.tick / 10)) & 1 ? k : this.n - 1 - k; if (this.state[i] < St.Dead || this.air[i]) this.unit(i) }
     if (this.gunners.length) this.abandon()
     this.separate()
     for (const b of this.beasts) this.beast(b)
@@ -344,17 +355,63 @@ export class Sim {
       for (let i = 0; i < this.n; i++) {
         if (this.team[i] !== t) continue
         if (rally) { if (this.state[i] === St.Flee) this.state[i] = St.Fight }
-        else if (this.state[i] === St.Fight && this.rnd() < (chance / this.brave[i]) * (1 + 1.5 * this.fatigue[i] + 2 * this.dread[i])) {
-          this.state[i] = St.Flee; this.timer[i] = 0
+        else if (this.state[i] === St.Fight && this.rnd() < (chance / this.brave[i]) * (0.7 + 1.5 * this.fatigue[i] + 2 * Math.max(-0.3, this.dread[i]))) {
+          this.rout(i)
         }
       }
+    }
+  }
+
+  /** Echa a correr. Si estaba en un duelo, su rival tarda un instante en reaccionar, sea cual sea el bando que mueva primero. */
+  private rout(i: number) {
+    const p = this.mate[i]
+    if (p >= 0) { this.part(i); this.cool[p] = Math.max(this.cool[p], 0.3 + this.rnd() * 0.4) }
+    this.state[i] = St.Flee; this.timer[i] = 0
+  }
+
+  /** Lo que impone de cerca, y lo que arropa a los suyos: un jinete vale por varios y un arquero, por medio. */
+  private presence(i: number) {
+    const m = this.mount[i]
+    return m ? (m.kind.id === 'horse' ? 2.5 : 6) : WEAPONS[this.weapon[i]].kind === 'melee' ? 1 : 0.4
+  }
+
+  private zone(i: number) { return (Math.floor((this.z[i] + HALF_Z) / MOOD) + 1) * this.mcols + Math.floor((this.x[i] + HALF_X) / MOOD) + 1 }
+
+  /**
+   * El miedo y el ánimo pasan de unos a otros. Quien ve huir y caer a los suyos se asusta, y si además están en apuros
+   * echa a correr: la línea se rompe por un punto y desde ahí se abre. Quien ve huir al enemigo se crece, y quien huye
+   * y se encuentra arropado por los suyos vuelve a la lucha. Se cuenta por zonas, así que cuesta lo mismo con muchos que con pocos.
+   */
+  private spread(dt: number) {
+    const cols = this.mcols, grief = this.grief, fade = Math.exp(-dt / GRIEF)
+    const zones = () => grief.map(g => new Float32Array(g.length)), firm = zones(), run = zones()
+    for (const g of grief) for (let c = 0; c < g.length; c++) g[c] *= fade
+    for (let i = 0; i < this.n; i++) {
+      const s = this.state[i], t = this.team[i]
+      if (s === St.Fight) firm[t][this.zone(i)] += this.presence(i)
+      else if (s === St.Flee) run[t][this.zone(i)]++
+    }
+    const around = (a: Float32Array, c: number) => a[c - cols - 1] + a[c - cols] + a[c - cols + 1] + a[c - 1] + a[c] + a[c + 1] + a[c + cols - 1] + a[c + cols] + a[c + cols + 1]
+    for (let i = 0; i < this.n; i++) {
+      const s = this.state[i]
+      if (s > St.Flee || this.air[i]) continue
+      const t = this.team[i], c = this.zone(i), us = around(firm[t], c), foes = around(firm[1 - t], c), fled = around(run[t], c)
+      if (s === St.Flee) {
+        if (this.timer[i] > 3 && !this.cornered[i] && us >= foes * 2 + 5 && us > fled && this.rnd() < 0.3 * dt) { this.state[i] = St.Fight; this.timer[i] = 0; this.dread[i] = 0.2; this.leaveCover(i, 5) }
+        continue
+      }
+      const bad = fled + around(grief[t], c) * 0.5, share = bad / (bad + us), routed = around(run[1 - t], c)
+      if (share > ALARM && foes) this.scare(i, ((share - ALARM) * PANIC * (1 + this.fatigue[i]) * dt) / (0.5 + this.brave[i] * 0.5))
+      else if (routed > foes * 0.4 && routed > 2) this.dread[i] = Math.max(-0.5, this.dread[i] - 0.3 * dt)
+      // Solo se desbanda quien está aterrado y allí mismo lucha en inferioridad; más fácilmente, si ya ve huir a otros.
+      if (this.dread[i] > 0.5 && foes > us * this.cfg.fleeRatio * (fled >= 2 ? 0.4 : 0.65) && this.rnd() < ((this.dread[i] - 0.4) * 1.5 * dt) / this.brave[i]) this.rout(i)
     }
   }
 
   /** Luchar y correr cansan; quieto se recupera el aliento, y al paso, muy poco. El susto se pasa solo. */
   private tire(i: number) {
     if (this.state[i] > St.Flee || this.air[i]) return
-    if (this.dread[i] > 0) this.dread[i] = Math.max(0, this.dread[i] - DT / 12)
+    if (this.dread[i]) this.dread[i] = Math.abs(this.dread[i]) < DT / 12 ? 0 : this.dread[i] - Math.sign(this.dread[i]) * (DT / 12)
     const v = Math.sqrt(this.vx[i] ** 2 + this.vz[i] ** 2), m = this.mount[i]
     let k = v < 1 ? TIRE.still : TIRE.stroll
     if (this.mate[i] >= 0) k = TIRE.duel
@@ -1064,8 +1121,8 @@ export class Sim {
   private hand(i: number, t: number, w: Weapon, gap: number, nx: number, nz: number): boolean {
     if (w.kind !== 'melee' || !this.able(i) || !this.able(t)) return false
     const reach = this.spacing(i, t)
-    // Entre los que ya lo acosan y su próximo rival, nunca más de dos.
-    if (this.mate[t] < 0 && (this.second[i] === t || this.crowd[t] < 2)) {
+    // Entre los que ya acosan a cada uno y su próximo rival, nunca más de dos.
+    if (this.mate[t] < 0 && (this.second[i] === t || this.crowd[t] < 2) && (this.second[t] === i || this.crowd[i] < 2)) {
       if (gap > reach + 0.35) return false
       const behind = Math.sin(this.heading[t]) * nx + Math.cos(this.heading[t]) * nz > 0.5
       if (behind || this.ambush[i]) this.strike(i, t, w, nx, nz) // el primer golpe, sin defensa
@@ -1291,6 +1348,7 @@ export class Sim {
     if (this.rnd() < lethal) this.drop(i, St.Dead)
     else if (this.hp[i] <= 0) this.drop(i, this.hp[i] < -45 || this.rnd() < 0.45 ? St.Dead : St.Dying)
     else if (this.hp[i] < 40 && s !== St.Wounded && this.rnd() < 0.65) { this.state[i] = St.Wounded; this.timer[i] = 0.5 }
+    if (s < St.Wounded && this.state[i] >= St.Wounded) this.grief[this.team[i]][this.zone(i)]++
     if (b && this.state[i] >= St.Wounded) this.unseat(i)
   }
 

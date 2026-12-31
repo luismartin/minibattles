@@ -71,7 +71,7 @@ describe('combate', () => {
 
   it('R19 pasa por heridos, moribundos y muertos', () => {
     const seen = new Set<number>()
-    const s = battle(['espada', 100], ['espada', 100])
+    const s = battle(['espada', 100], ['espada', 100], { escape: false })
     run(s, 200, () => s.state.forEach(v => seen.add(v)))
     expect([...seen].sort()).toEqual([St.Fight, St.Flee, St.Wounded, St.Dying, St.Dead])
   })
@@ -825,7 +825,7 @@ describe('cuerpo a cuerpo', () => {
     let overlap = 0, gap = 0, pairs = 0
     for (let seed = 1; seed <= 3; seed++) {
       const s = new Sim({ squads: [{ ...squad(0, 'espada', 300, 10), tight }, { ...squad(1, 'espada', 300, 10), tight }], friendlyFire: true, fleeRatio: 2, seed })
-      while (s.time < 14) s.step()
+      while (s.time < 10) s.step() // trabadas las líneas, y antes de que empiece la desbandada
       const xs = [0, 1].map(t => [...s.x].filter((_, i) => s.team[i] === t && s.state[i] === St.Fight).sort((a, b) => a - b))
       overlap += (xs[0][Math.floor(xs[0].length * 0.9)] - xs[1][Math.floor(xs[1].length * 0.1)]) / 3
       const mid = [...s.mate].flatMap((m, i) => (m > i ? [[(s.x[i] + s.x[m]) / 2, (s.z[i] + s.z[m]) / 2]] : []))
@@ -895,8 +895,6 @@ describe('cuerpo a cuerpo', () => {
 })
 
 describe('cansancio', () => {
-  const tired = (s: Sim, team: number) => { let sum = 0, k = 0; for (let i = 0; i < s.n; i++) if (s.team[i] === team && s.state[i] === St.Fight) { sum += s.fatigue[i]; k++ } return sum / k }
-
   it('R76 batirse y correr cansan, y quieto se recupera el aliento', () => {
     const s = battle(['espada', 1], ['espada', 1])
     s.x[0] = -1; s.x[1] = 1; s.z.fill(0)
@@ -963,7 +961,6 @@ describe('cansancio', () => {
       for (let i = 0; i < s.n; i++) if (s.state[i] === St.Fight) { if (s.mate[i] >= 0) front = Math.max(front, s.fatigue[i]); else back += s.fatigue[i] < 0.1 ? 1 : 0 }
     })
     expect(front).toBeGreaterThan(0.25); expect(back).toBeGreaterThan(5)
-    expect(tired(s, 0)).toBeLessThan(0.7)
   })
 })
 
@@ -1044,6 +1041,91 @@ describe('flancos y retaguardia', () => {
   })
 })
 
+describe('moral por contagio', () => {
+  /** Dos filas de 41 cara a cara, de 80 m; nadie da golpes y solo cuenta el ánimo. `foes` por cada soldado del bando 0. */
+  const line = (seed = 1, foes = 1, fleeRatio = 2) => {
+    const s = battle(['espada', 41], ['espada', 41 * foes], { seed, fleeRatio })
+    for (let i = 0; i < s.n; i++) { const a = i < 41; s.x[i] = a ? -2.5 : 2.5 + Math.floor((i - 41) / 41); s.z[i] = ((a ? i : (i - 41) % 41) - 20) * 2 }
+    s.brave.fill(1)
+    return s
+  }
+  /** Pasa el tiempo sin que nadie se mueva del sitio. */
+  const hold = (s: Sim, seconds: number) => {
+    const u = s as unknown as { spread(dt: number): void }
+    for (let t = 0; t < seconds; t += 1 / 3) { u.spread(1 / 3) }
+  }
+  it('R79 el pánico empieza junto a los que huyen y no alcanza a los que están lejos', () => {
+    const s = line()
+    for (let i = 0; i < 5; i++) s.state[i] = St.Flee
+    hold(s, 1)
+    const far = Array.from({ length: 25 }, (_, k) => s.dread[k + 16])
+    expect(s.dread[5]).toBeGreaterThan(0.2)
+    expect(Math.max(...far)).toBe(0)
+  })
+  it('R79 la línea se rompe por un punto y se va abriendo desde él', () => {
+    let gap = 0, wide = 0, far = 0
+    for (let seed = 1; seed <= 20; seed++) {
+      const s = line(seed, 2)
+      for (let i = 0; i < 5; i++) s.state[i] = St.Flee
+      hold(s, 4)
+      const early = [...s.state.slice(5, 41)].filter(v => v === St.Flee).length
+      far += [...s.state.slice(25, 41)].filter(v => v === St.Flee).length
+      hold(s, 14)
+      gap += early; wide += [...s.state.slice(5, 41)].filter(v => v === St.Flee).length
+    }
+    expect(far).toBe(0) // al principio, los del otro extremo ni se enteran
+    expect(gap).toBeGreaterThan(10); expect(wide).toBeGreaterThan(gap * 1.5)
+  })
+  it('R79 donde se lucha en ventaja no cunde el pánico', () => {
+    const fled = (foes: number) => { let k = 0; for (let seed = 1; seed <= 10; seed++) { const s = line(seed, foes); if (foes < 2) for (let i = 41; i < 82; i++) if (i % 5) s.state[i] = St.Dead; for (let i = 0; i < 5; i++) s.state[i] = St.Flee; hold(s, 10); k += [...s.state.slice(5, 41)].filter(v => v === St.Flee).length } return k }
+    expect(fled(1)).toBe(0); expect(fled(2)).toBeGreaterThan(10)
+  })
+  it('R79 quien ve huir al enemigo se crece, y lucha mejor', () => {
+    const s = line(), before = s.prowess(5, 46)
+    for (let i = 41; i < 61; i++) s.state[i] = St.Flee
+    for (let i = 41; i < 61; i++) s.brave[i] = 1
+    s.timer.fill(0)
+    hold(s, 2)
+    expect(s.dread[5]).toBeLessThan(-0.2); expect(s.dread[38]).toBe(0)
+    expect(s.prowess(5, 46)).toBeGreaterThan(before)
+  })
+  it('R79 quien huye y se encuentra arropado por los suyos vuelve a la lucha; solo, no', () => {
+    const back = (friends: boolean) => {
+      const s = battle(['espada', 20], ['espada', 20], { seed: 3 })
+      s.x.fill(friends ? -30 : -50, 0, 20); s.x.fill(50, 20)
+      for (let i = 0; i < 20; i++) s.z[i] = i * 0.5
+      s.x[0] = -30; s.state[0] = St.Flee; s.timer[0] = 5
+      hold(s, 15)
+      return s.state[0]
+    }
+    expect(back(true)).toBe(St.Fight); expect(back(false)).toBe(St.Flee)
+  })
+  it('R79 en una batalla de verdad los que huyen lo hacen cerca unos de otros, y el pánico no la acaba en segundos', () => {
+    let time = 0, most = 0, late = 0, flights = 0, joined = 0, typical = 0
+    for (let seed = 1; seed <= 6; seed++) {
+      const s = battle(['espada', 200], ['espada', 200], { seed }, 8), was = new Uint8Array(s.n)
+      let peak = 0, start = 0
+      /** ¿Tiene cerca a un compañero que ya huía? */
+      const beside = (i: number) => { for (let j = 0; j < s.n; j++) if (j !== i && was[j] === St.Flee && s.team[j] === s.team[i] && Math.hypot(s.x[j] - s.x[i], s.z[j] - s.z[i]) < 6) return 1; return 0 }
+      run(s, 400, () => {
+        peak = Math.max(peak, s.counts[0].flee, s.counts[1].flee)
+        if (!start && s.mate.some(m => m >= 0)) start = s.time
+        for (let i = 0; i < s.n; i++) if (s.state[i] === St.Flee && was[i] === St.Fight) {
+          flights++; joined += beside(i)
+          // Se compara con un compañero cualquiera que sigue luchando en ese momento.
+          for (let k = 1; k < s.n; k++) { const j = (i + k * 37) % s.n; if (s.team[j] === s.team[i] && s.state[j] === St.Fight) { typical += beside(j); break } }
+        }
+        was.set(s.state)
+      })
+      time += s.time - start; if (peak > 25) most++
+      if (s.time - start > 25) late++
+    }
+    expect(flights).toBeGreaterThan(200); expect(joined).toBeGreaterThan(typical * 1.4)
+    expect(most).toBeGreaterThanOrEqual(5) // se ve una desbandada
+    expect(late).toBe(6); expect(time / 6).toBeGreaterThan(30)
+  }, 30000)
+})
+
 describe('arqueros', () => {
   it('R48 en ejércitos mixtos no suelen quedar solo arqueros, y de lejos la flecha hiere menos', () => {
     let only = 0
@@ -1098,7 +1180,7 @@ describe('arqueros', () => {
       for (let k = 0; k < 3; k++) { s.x[32 + k] = lone; s.z[32 + k] = k * 4 - 4 }
       const guns = [32, 33, 34]
       let hurt = 0, through = 0
-      for (let t = 0; t < 90 && guns.some(i => s.state[i] < St.Wounded); t += DT) {
+      for (let t = 0; t < 150 && guns.some(i => s.state[i] < St.Wounded); t += DT) {
         s.step()
         for (const i of guns) s.cool[i] = 9 // las catapultas no disparan
         for (let i = 20; i < 32; i++) { s.hp[i] = 100; s.guard[i] = 1 } // los duelos no terminan

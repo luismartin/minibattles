@@ -733,6 +733,19 @@ describe('figuras de los soldados', () => {
     s.mate[0] = -1; s.state[0] = St.Flee; expect(mood(s, 0, 0, 0)).toBe(Mood.Fear)
   })
 
+  it('R78 el que está a punto de huir se echa atrás y tiembla, con cara de miedo', () => {
+    for (const look of ['bar', 'figure', 'face'] as const) {
+      const s = pair(); s.dread.fill(1)
+      const back = () => { const t = draw(s, true, look).trunk; return t[6] * Math.cos(s.heading[0]) + t[4] * Math.sin(s.heading[0]) }
+      expect(back(), look).toBeLessThan(-0.03)
+      const aim = [0, 0.05, 0.1, 0.15].map(t => { s.time = t; return draw(s, true, look).trunk[0] })
+      expect(Math.max(...aim) - Math.min(...aim), look).toBeGreaterThan(0.003)
+      expect(mood(s, 0, 0, 0)).toBe(Mood.Fear)
+      s.dread.fill(0.2); s.time = 0
+      expect(draw(s, true, look).trunk).toEqual(draw(pair(), true, look).trunk)
+    }
+  })
+
   it('R69 las expresiones solo se dibujan de cerca', () => {
     const count = (look: Look) => draw(pair(), true, look).n.limbs
     expect(count('face')).toBeGreaterThan(count('full')); expect(count('full')).toBeGreaterThan(count('plain'))

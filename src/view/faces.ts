@@ -36,6 +36,9 @@ export const GAPING: Face = { ...FACES[Mood.Dead], wide: 0.045, open: 0.06 }
 /** Cuánto se le nota el cansancio, de 0 a 1: nada hasta ir por la mitad. */
 export const weariness = (sim: Sim, i: number) => sim.state[i] > St.Flee || sim.air[i] ? 0 : Math.max(0, Math.min(1, (sim.fatigue[i] - 0.45) / 0.3))
 
+/** Cuánto le tiemblan las piernas a quien sigue en su puesto pero está a punto de huir, de 0 a 1. */
+export const dismay = (sim: Sim, i: number) => sim.state[i] !== St.Fight || sim.air[i] ? 0 : Math.max(0, Math.min(1, (sim.dread[i] - 0.35) / 0.4))
+
 /** Cara de cada soldado, deducida de lo que le está pasando; `hit` baja de 1 a 0 tras cada golpe o disparo. */
 export function mood(sim: Sim, i: number, hit: number, speed: number): Mood {
   const s = sim.state[i]
@@ -45,6 +48,7 @@ export function mood(sim: Sim, i: number, hit: number, speed: number): Mood {
   if (s === St.Wounded) return Mood.Hurt
   if (s === St.Flee && !sim.cornered[i]) return Mood.Fear
   if (sim.winner === sim.team[i]) return Mood.Joy
+  if (dismay(sim, i) > 0.5 && hit <= 0.2) return Mood.Fear
   const melee = WEAPONS[sim.weapon[i]].kind === 'melee'
   const spent = weariness(sim, i) > 0.6
   // Agotado, jadea; en el duelo aún grita al golpear.
