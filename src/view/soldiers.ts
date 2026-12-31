@@ -2,12 +2,13 @@ import type * as THREE from 'three'
 import { DT, St, type Sim } from '../sim/sim'
 import type { Terrain } from '../sim/terrain'
 import { KNIFE, WEAPONS } from '../sim/weapons'
-import { wardrobe, type Piece, type RGB } from './outfits'
+import { FACES, GAPING, mood, Mood } from './faces'
+import { EYE, LIPS, MOUTH, TEETH, wardrobe, type Piece, type RGB } from './outfits'
 
 /** Piezas por soldado además del tronco: cabeza, dos brazos, dos piernas y carcaj. */
 export const LIMBS = 6
-/** Lo mismo cuando van vestidos: además, manos, calzado y prendas. */
-export const DRESSED = 26
+/** Lo mismo cuando van vestidos: además, manos, calzado, prendas y cara. */
+export const DRESSED = 32
 /** Objetos en las manos: el arma y, con el arco, la flecha. */
 export const HELD = 2
 
@@ -15,6 +16,8 @@ export const HELD = 2
 const LEG = 0.78, TRUNK = 0.66, HEAD = 0.36, SHOULDER = 0.56, ARM = 0.66, THICK = 0.3
 /** Lado del cuerpo en el eje transversal. */
 const RIGHT = -1, LEFT = 1
+
+export type Dressed = 'no' | 'plain' | 'full' | 'face'
 
 export interface Buffers {
   /** Un tronco por soldado, en su mismo índice; de lejos, el cuerpo entero menos la cabeza. */
@@ -48,6 +51,11 @@ function block(m: Float32Array, n: number, x: number, y: number, z: number, yaw:
   const sy = Math.sin(yaw), cy = Math.cos(yaw), s = Math.sin(pitch), c = Math.cos(pitch)
   write(m, n, cy * w, 0, -sy * w, s * sy * h, c * h, s * cy * h, c * sy * l, -s * l, c * cy * l, x, y, z)
 }
+/** Rasgo de la cara: plano, ladeado `roll` y a la altura `y` sobre la barbilla, que está en `chin`; cabecea con la cabeza. */
+function mark(m: Float32Array, n: number, chin: number, nod: number, x: number, y: number, z: number, roll: number, w: number, h: number, l: number) {
+  const s = Math.sin(roll), c = Math.cos(roll), sn = Math.sin(nod), cn = Math.cos(nod)
+  write(m, n, c * w, s * w * cn, s * w * sn, -s * h, c * h * cn, c * h * sn, 0, -sn * l, cn * l, x, chin + y * cn - z * sn, y * sn + z * cn)
+}
 /** Tramo de brazo o de pierna: desde un punto, en una dirección ya normalizada, y con el largo justo. */
 function stub(m: Float32Array, n: number, x: number, y: number, z: number, dx: number, dy: number, dz: number, t: number, l: number) {
   const q = Math.sqrt(Math.max(1e-4, 1 - dx * dx)), ay = (-dx * dy) / q, az = (-dx * dz) / q
@@ -64,11 +72,12 @@ const clamp = (v: number) => Math.max(0, Math.min(1, v))
 /**
  * Soldados como figuras de bloques articuladas. Solo lee la simulación: los gestos salen de lo que ya pasa en ella.
  * `a`: fracción entre el paso anterior y el actual; `near`: ¿merece ese soldado el detalle, o basta con cabeza y cuerpo?
- * `dressed`: piel y ropa según la época del arma; `plain` deja fuera las prendas pequeñas, que de lejos no se distinguen.
+ * `dressed`: piel y ropa según la época del arma; `plain` deja fuera las prendas pequeñas, que de lejos no se distinguen, y `face` añade la expresión.
+ * `moods`: caras impuestas, para poder enseñarlas; sin ellas salen de lo que le pasa a cada uno.
  */
-export function drawSoldiers(sim: Sim, a: number, T: Terrain, colors: THREE.Color[], near: (x: number, y: number, z: number) => boolean, out: Buffers, max: number, dressed: 'no' | 'plain' | 'full' = 'no') {
+export function drawSoldiers(sim: Sim, a: number, T: Terrain, colors: THREE.Color[], near: (x: number, y: number, z: number) => boolean, out: Buffers, max: number, dressed: Dressed = 'no', moods?: ((i: number) => Mood) | null) {
   const n = Math.min(sim.n, max), back = (1 - a) * DT, time = sim.time - back
-  const outfits = dressed === 'no' ? null : wardrobe(sim), close = dressed === 'full'
+  const outfits = dressed === 'no' ? null : wardrobe(sim), close = dressed === 'full' || dressed === 'face'
   let limbs = 0, held = 0, shields = 0
   for (let i = 0; i < n; i++) {
     const s = sim.state[i], w = WEAPONS[sim.weapon[i]], b = sim.mount[i], flying = sim.air[i] === 1, fallen = s >= St.Dying && !flying
@@ -157,6 +166,32 @@ export function drawSoldiers(sim: Sim, a: number, T: Terrain, colors: THREE.Colo
       }
       const many = close ? wear.head.length : wear.bold
       for (let j = 0; j < many; j++) put(wear.head[j], TRUNK + 0.01, nod)
+      if (close) {
+        const chin = TRUNK + 0.01, m = out.limbs, kind = dressed !== 'face' ? Mood.Calm : moods ? moods(i) : mood(sim, i, hit, speed)
+        const f = kind === Mood.Dead && i & 1 ? GAPING : FACES[kind]
+        // Parpadea de vez en cuando, cada uno a su ritmo.
+        const blink = s < St.Dying && (time * 0.27 + i * 0.381) % 1 < 0.03
+        for (let side = RIGHT; side <= LEFT; side += 2) {
+          const shut = blink || (f.wink && side === LEFT)
+          if (f.stare && !shut) { tint(TEETH); mark(m, limbs++, chin, nod, side * 0.085, 0.2, 0.165, 0, 0.085, f.eye, 0.03) }
+          tint(EYE)
+          mark(m, limbs++, chin, nod, side * 0.085, 0.2, 0.172, side * f.slant, f.stare ? 0.035 : 0.07, shut ? 0.014 : f.stare ? 0.04 : f.eye, 0.03)
+          if (dressed === 'face') { tint(wear.brows); mark(m, limbs++, chin, nod, side * 0.085, 0.25 + f.brow, 0.175, side * f.frown, 0.095, 0.024, 0.03) }
+        }
+        if (dressed === 'face') {
+          const z = wear.bearded ? 0.2 : 0.17, y = 0.085, lip = wear.bearded ? LIPS : MOUTH
+          if (f.open) {
+            tint(MOUTH); mark(m, limbs++, chin, nod, 0, y, z, 0, f.wide * 2, f.open, 0.03)
+            if (f.teeth) { tint(TEETH); mark(m, limbs++, chin, nod, 0, y + f.open / 2 - 0.012, z + 0.004, 0, f.wide * 1.7, 0.022, 0.03) }
+          }
+          // Cada comisura es media boca, o el rabillo si está abierta.
+          if (!f.open || f.curve) for (let side = RIGHT; side <= LEFT; side += 2) {
+            const l = f.open ? 0.05 : f.wide, from = f.open ? f.wide : 0, r = side * f.curve
+            tint(lip)
+            mark(m, limbs++, chin, nod, side * (from + l / 2), y + (f.open ? Math.sign(f.curve) * f.open * 0.4 : -Math.sin(f.curve) * l / 2) + Math.sin(f.curve) * l / 2, z + 0.002, r, l + 0.012, 0.024, 0.03)
+          }
+        }
+      }
       if (close) for (const p of wear.body) if (!b || p[1] > 0) put(p, 0, 0)
     }
     if (full && w.id === 'arco') {

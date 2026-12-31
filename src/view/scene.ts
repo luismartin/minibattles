@@ -7,6 +7,7 @@ import { WEAPONS } from '../sim/weapons'
 import { drawBeasts, MAX_PARTS } from './beasts'
 import { drawEngine, MAX_ENGINE_PARTS } from './engines'
 import { Land } from './land'
+import type { Mood } from './faces'
 import { drawSoldiers, DRESSED, HELD } from './soldiers'
 
 const MAX_UNITS = 4000
@@ -20,6 +21,8 @@ const EDGE_POINTS = 40
 const DETAIL = 8
 /** Y a partir de los cuales se distinguen las prendas pequeñas. */
 const CLOSE = 22
+/** Y las caras. */
+const FACE = 36
 
 /** Escribe una caja girada (guiñada + cabeceo) en el buffer de instancias. */
 function put(a: Float32Array, i: number, x: number, y: number, z: number, yaw: number, pitch: number, w: number, h: number, l: number) {
@@ -59,6 +62,8 @@ export class View {
   yaw = Math.PI / 4
   /** Piel y ropa según la época del arma, en vez de todo del color del bando. */
   dressed = false
+  /** Caras impuestas, para enseñarlas todas; si no, salen de lo que le pasa a cada uno. */
+  moods: ((i: number) => Mood) | null = null
   pitch = Math.atan(1 / Math.SQRT2)
   zoom = 1
   readonly look = new THREE.Vector3()
@@ -456,10 +461,11 @@ export class View {
   private drawUnits(sim: Sim, a: number) {
     const array = (b: THREE.InstancedBufferAttribute | null) => b!.array as Float32Array
     const { bodies, limbs, arms, shields, engines } = this
+    const px = this.host.clientHeight / this.span()
     const n = drawSoldiers(sim, a, this.terrain, this.colors, this.near(), {
       trunk: array(bodies.instanceMatrix), trunkColor: array(bodies.instanceColor), limbs: array(limbs.instanceMatrix), limbsColor: array(limbs.instanceColor),
       held: array(arms.instanceMatrix), shields: array(shields.instanceMatrix), shieldsColor: array(shields.instanceColor),
-    }, MAX_UNITS, !this.dressed ? 'no' : this.host.clientHeight / this.span() < CLOSE ? 'plain' : 'full')
+    }, MAX_UNITS, !this.dressed ? 'no' : px < CLOSE ? 'plain' : px < FACE ? 'full' : 'face', this.moods)
     this.commit(bodies, n.bodies); this.commit(limbs, n.limbs); this.commit(arms, n.held); this.commit(shields, n.shields)
 
     const m = array(engines.instanceMatrix), col = array(engines.instanceColor)

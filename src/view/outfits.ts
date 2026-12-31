@@ -13,6 +13,8 @@ export interface Outfit {
   shoes: RGB | null; boot: number
   /** Cuánto brazo queda al aire, contando la mano. */
   bare: number
+  /** Color de las cejas, y si la barba le rodea la boca. */
+  brows: RGB; bearded: boolean
   /** Prendas del cuerpo, respecto a la cadera, y de la cabeza, respecto a la barbilla. Las primeras de la cabeza se ven también a media distancia. */
   body: Piece[]; head: Piece[]; bold: number
 }
@@ -20,6 +22,8 @@ export interface Outfit {
 const rgb = (hex: number): RGB => [16, 8, 0].map(s => { const v = ((hex >> s) & 255) / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }) as unknown as RGB
 const SKIN = [0xf1c9a5, 0xe0ac80, 0xc98d5e, 0x9a6238, 0x6b4226].map(rgb)
 const HAIR = [0x2a1a10, 0x4a2c17, 0x7a4a22, 0xc99a4b, 0xa3431c, 0x8d8a86].map(rgb)
+/** Ojos, lo blanco de ojos y dientes, el interior de la boca, y los labios entre la barba. */
+export const EYE = rgb(0x17120f), TEETH = rgb(0xf4efe4), MOUTH = rgb(0x5c1d18), LIPS = rgb(0xb5685a)
 const LEATHER = rgb(0x5a3820), DARK = rgb(0x1c1a19), IRON = rgb(0x9aa0a8), WHITE = rgb(0xe9e6dc), STRAW = rgb(0xd8b566)
 const OLIVE = rgb(0x59603a), KHAKI = rgb(0x9a8a62), BRASS = rgb(0xc79a3a), WOOL = rgb(0x6d665c)
 
@@ -48,8 +52,6 @@ const pouches = (c: RGB, y: number): Piece[] => [[0.15, y, 0.19, 0.13, 0.13, 0.0
 const tails: Piece[] = [[0.13, -0.17, -0.13, 0.22, 0.4, 0.06, 0.12, 0.85], [-0.13, -0.17, -0.13, 0.22, 0.4, 0.06, 0.12, 0.85]]
 const lapels: Piece[] = [[0, 0.33, 0.155, 0.16, 0.5, 0.02, 0, WHITE], [0, 0.6, 0.02, 0.3, 0.1, 0.3, 0, WHITE]]
 
-const eyes: Piece[] = [-0.08, 0.08].map(x => [x, 0.21, 0.165, 0.05, 0.06, 0.03, 0, DARK] as const)
-
 const pick = <T>(l: readonly T[], k: number) => l[k % l.length]
 /** Viste a un soldado con ropa de la época de su arma; `k` reparte rasgos y prendas entre los de una misma tropa. */
 export function dress(weapon: string, k: number): Outfit {
@@ -58,7 +60,7 @@ export function dress(weapon: string, k: number): Outfit {
   const skin = pick(SKIN, k >>> 3), dark = skin === SKIN[3] || skin === SKIN[4], hair = dark ? pick(HAIR.slice(0, 2), k >>> 7) : pick(HAIR, k >>> 7)
   const hairy = (k >>> 11) % 3 === 0 ? beard(hair) : [], v = k >>> 14
   const wear = (legs: RGB, shoes: RGB | null, boot: number, bare: number, body: Piece[], hat: Piece[], under: Piece[] = []): Outfit =>
-    ({ skin, legs, shoes, boot, bare, body, head: [...hat, ...under, ...hairy, ...eyes], bold: hat.length })
+    ({ skin, brows: hair, bearded: hairy.length > 0, legs, shoes, boot, bare, body, head: [...hat, ...under, ...hairy], bold: hat.length })
   switch (weapon) {
     case 'punos': case 'garrote': {
       const hat = pick([short(hair), mane(hair), straw, beanie, short(hair), []], v)
