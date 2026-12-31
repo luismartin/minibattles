@@ -1,4 +1,4 @@
-// Muestra del nivel «Vestidos»: npm run dev y abrir /muestra.html. No forma parte del juego.
+// Muestrario de soldados, con su ropa y sus caras: npm run dev y abrir /muestra.html. No forma parte del juego.
 import { setBoard } from '../src/sim/board'
 import { Sim } from '../src/sim/sim'
 import { FLAT, Terrain } from '../src/sim/terrain'
@@ -27,7 +27,7 @@ setBoard(1)
 const view = new View(document.getElementById('stage')!)
 new Controls(view)
 view.setColors('#e5432d', '#2456e6')
-view.dressed = true
+view.setLevel('vestidos')
 const terrain = new Terrain(FLAT)
 view.setTerrain(terrain)
 
@@ -60,8 +60,7 @@ const look = (x: number, zoom: number, z = 0) => { faces = z > 0; view.setZoom(z
 ERAS.forEach(([name], e) => button(name, () => look((e - 2) * GAP, 11)))
 button('Caras', () => { look(0.3, 14, FACES_Z - 1.4); view.yaw = -0.2 })
 button('Todos', () => look(0, 3.6))
-button('Vestidos', () => { view.dressed = true }, () => view.dressed)
-button('Figuras', () => { view.dressed = false }, () => !view.dressed)
+for (const [name, l] of [['Vestidos', 'vestidos'], ['Figuras', 'figuras'], ['Sencillo', 'sencillo']] as const) button(name, () => { view.level = l }, () => view.level === l)
 button('Andar', () => { walking = !walking; sim.vx.fill(walking ? 2 : 0) }, () => walking)
 for (const f of all) f()
 look(0, 3.6)

@@ -8,7 +8,7 @@ import { drawBeasts, MAX_PARTS } from './beasts'
 import { drawEngine, MAX_ENGINE_PARTS } from './engines'
 import { Land } from './land'
 import type { Mood } from './faces'
-import { drawSoldiers, DRESSED, HELD } from './soldiers'
+import { drawSoldiers, DRESSED, HELD, type Level } from './soldiers'
 
 const MAX_UNITS = 4000
 const MAX_STUCK = 1500
@@ -60,8 +60,8 @@ export class View {
 
   // Cámara isométrica: solo giran la guiñada, el zoom y el punto de mira.
   yaw = Math.PI / 4
-  /** Piel y ropa según la época del arma, en vez de todo del color del bando. */
-  dressed = false
+  /** Detalle con que se dibujan los soldados. */
+  level: Level = 'figuras'
   /** Caras impuestas, para enseñarlas todas; si no, salen de lo que le pasa a cada uno. */
   moods: ((i: number) => Mood) | null = null
   pitch = Math.atan(1 / Math.SQRT2)
@@ -261,7 +261,14 @@ export class View {
     c.updateProjectionMatrix(); c.updateMatrixWorld()
   }
 
-  setZoom(z: number) { this.zoom = Math.max(0.9, Math.min(7 * this.scale, z)); this.pan(0, 0) }
+  /** Vestidos hay más que ver, así que deja acercarse el doble. */
+  private closest() { return (this.level === 'vestidos' ? 14 : 7) * this.scale }
+  setZoom(z: number) { this.zoom = Math.max(0.9, Math.min(this.closest(), z)); this.pan(0, 0) }
+  /** Cambia el detalle sin mover la cámara, salvo que esté más cerca de lo que admite el nuevo. */
+  setLevel(level: Level) {
+    this.level = level
+    if (this.zoom > this.closest()) this.setZoom(this.zoom)
+  }
 
   /** Desplaza la vista; solo tiene recorrido al acercarse, y nunca más allá del tablero. */
   pan(dxPx: number, dyPx: number) {
@@ -465,7 +472,7 @@ export class View {
     const n = drawSoldiers(sim, a, this.terrain, this.colors, this.near(), {
       trunk: array(bodies.instanceMatrix), trunkColor: array(bodies.instanceColor), limbs: array(limbs.instanceMatrix), limbsColor: array(limbs.instanceColor),
       held: array(arms.instanceMatrix), shields: array(shields.instanceMatrix), shieldsColor: array(shields.instanceColor),
-    }, MAX_UNITS, !this.dressed ? 'no' : px < CLOSE ? 'plain' : px < FACE ? 'full' : 'face', this.moods)
+    }, MAX_UNITS, this.level === 'sencillo' ? 'bar' : this.level === 'figuras' ? 'figure' : px < CLOSE ? 'plain' : px < FACE ? 'full' : 'face', this.moods)
     this.commit(bodies, n.bodies); this.commit(limbs, n.limbs); this.commit(arms, n.held); this.commit(shields, n.shields)
 
     const m = array(engines.instanceMatrix), col = array(engines.instanceColor)

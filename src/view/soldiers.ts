@@ -5,9 +5,7 @@ import { KNIFE, WEAPONS } from '../sim/weapons'
 import { FACES, GAPING, mood, Mood } from './faces'
 import { EYE, LIPS, MOUTH, TEETH, wardrobe, type Piece, type RGB } from './outfits'
 
-/** Piezas por soldado además del tronco: cabeza, dos brazos, dos piernas y carcaj. */
-export const LIMBS = 6
-/** Lo mismo cuando van vestidos: además, manos, calzado, prendas y cara. */
+/** Piezas por soldado además del tronco, como mucho: cabeza, brazos, piernas y carcaj; y vestidos, manos, calzado, prendas y cara. */
 export const DRESSED = 32
 /** Objetos en las manos: el arma y, con el arco, la flecha. */
 export const HELD = 2
@@ -17,7 +15,10 @@ const LEG = 0.78, TRUNK = 0.66, HEAD = 0.36, SHOULDER = 0.56, ARM = 0.66, THICK 
 /** Lado del cuerpo en el eje transversal. */
 const RIGHT = -1, LEFT = 1
 
-export type Dressed = 'no' | 'plain' | 'full' | 'face'
+/** Lo que elige el jugador: una barra, figuras del color del bando, o figuras vestidas. */
+export type Level = 'sencillo' | 'figuras' | 'vestidos'
+/** Cuánto se dibuja: `bar`, una barra; `figure`, todo del color del bando; las demás, con ropa, y cada una añade a la anterior prendas pequeñas y expresión. */
+export type Look = 'bar' | 'figure' | 'plain' | 'full' | 'face'
 
 export interface Buffers {
   /** Un tronco por soldado, en su mismo índice; de lejos, el cuerpo entero menos la cabeza. */
@@ -72,12 +73,11 @@ const clamp = (v: number) => Math.max(0, Math.min(1, v))
 /**
  * Soldados como figuras de bloques articuladas. Solo lee la simulación: los gestos salen de lo que ya pasa en ella.
  * `a`: fracción entre el paso anterior y el actual; `near`: ¿merece ese soldado el detalle, o basta con cabeza y cuerpo?
- * `dressed`: piel y ropa según la época del arma; `plain` deja fuera las prendas pequeñas, que de lejos no se distinguen, y `face` añade la expresión.
  * `moods`: caras impuestas, para poder enseñarlas; sin ellas salen de lo que le pasa a cada uno.
  */
-export function drawSoldiers(sim: Sim, a: number, T: Terrain, colors: THREE.Color[], near: (x: number, y: number, z: number) => boolean, out: Buffers, max: number, dressed: Dressed = 'no', moods?: ((i: number) => Mood) | null) {
+export function drawSoldiers(sim: Sim, a: number, T: Terrain, colors: THREE.Color[], near: (x: number, y: number, z: number) => boolean, out: Buffers, max: number, style: Look = 'figure', moods?: ((i: number) => Mood) | null) {
   const n = Math.min(sim.n, max), back = (1 - a) * DT, time = sim.time - back
-  const outfits = dressed === 'no' ? null : wardrobe(sim), close = dressed === 'full' || dressed === 'face'
+  const bar = style === 'bar', outfits = bar || style === 'figure' ? null : wardrobe(sim), face = style === 'face', close = face || style === 'full'
   let limbs = 0, held = 0, shields = 0
   for (let i = 0; i < n; i++) {
     const s = sim.state[i], w = WEAPONS[sim.weapon[i]], b = sim.mount[i], flying = sim.air[i] === 1, fallen = s >= St.Dying && !flying
@@ -85,7 +85,7 @@ export function drawSoldiers(sim: Sim, a: number, T: Terrain, colors: THREE.Colo
     let y = sim.py[i] + (sim.y[i] - sim.py[i]) * a, tilt = sim.ptilt[i] + (sim.tilt[i] - sim.ptilt[i]) * a, yaw = sim.heading[i]
     // `hit`: 1 en el momento del golpe o del disparo, y baja a 0 en un cuarto de segundo.
     const hit = sim.lunge[i] > 0 ? Math.min(1, sim.lunge[i] + back * 4) : 0
-    const duel = sim.mate[i] >= 0 && !flying && !fallen, melee = w.kind === 'melee', full = near(x, y, z)
+    const duel = sim.mate[i] >= 0 && !flying && !fallen, melee = w.kind === 'melee', full = !bar && near(x, y, z)
     const speed = flying || fallen ? 0 : Math.sqrt(sim.vx[i] ** 2 + sim.vz[i] ** 2), v = Math.min(1, speed / 3)
     const step = time * (s === St.Wounded ? 4 : 9) + i
     if (fallen) {
@@ -152,12 +152,12 @@ export function drawSoldiers(sim: Sim, a: number, T: Terrain, colors: THREE.Colo
     stand(yaw, tilt)
     if (full) block(out.trunk, i, 0, TRUNK / 2, 0, 0, 0, 0.5, TRUNK, THICK)
     else {
-      const low = b ? 0 : LEG
-      block(out.trunk, i, 0, (TRUNK - low) / 2, 0, 0, 0, 0.62, TRUNK + low, 0.36)
+      const low = b ? 0 : LEG, top = bar ? TRUNK + HEAD : TRUNK
+      block(out.trunk, i, 0, (top - low) / 2, 0, 0, 0, 0.62, top + low, bar ? 0.42 : 0.36)
     }
     const nod = s === St.Wounded ? 0.35 : 0
     if (wear) tint(wear.skin); else paint(1)
-    block(out.limbs, limbs++, 0, TRUNK + HEAD / 2 + 0.01, nod * 0.2, 0, nod, 0.34, HEAD, 0.34)
+    if (!bar) block(out.limbs, limbs++, 0, TRUNK + HEAD / 2 + 0.01, nod * 0.2, 0, nod, 0.34, HEAD, 0.34)
     if (full && wear) {
       const put = (p: Piece, y: number, pitch: number) => {
         if (typeof p[7] === 'number') paint(p[7]); else tint(p[7])
@@ -167,7 +167,7 @@ export function drawSoldiers(sim: Sim, a: number, T: Terrain, colors: THREE.Colo
       const many = close ? wear.head.length : wear.bold
       for (let j = 0; j < many; j++) put(wear.head[j], TRUNK + 0.01, nod)
       if (close) {
-        const chin = TRUNK + 0.01, m = out.limbs, kind = dressed !== 'face' ? Mood.Calm : moods ? moods(i) : mood(sim, i, hit, speed)
+        const chin = TRUNK + 0.01, m = out.limbs, kind = !face ? Mood.Calm : moods ? moods(i) : mood(sim, i, hit, speed)
         const f = kind === Mood.Dead && i & 1 ? GAPING : FACES[kind]
         // Parpadea de vez en cuando, cada uno a su ritmo.
         const blink = s < St.Dying && (time * 0.27 + i * 0.381) % 1 < 0.03
@@ -176,9 +176,9 @@ export function drawSoldiers(sim: Sim, a: number, T: Terrain, colors: THREE.Colo
           if (f.stare && !shut) { tint(TEETH); mark(m, limbs++, chin, nod, side * 0.085, 0.2, 0.165, 0, 0.085, f.eye, 0.03) }
           tint(EYE)
           mark(m, limbs++, chin, nod, side * 0.085, 0.2, 0.172, side * f.slant, f.stare ? 0.035 : 0.07, shut ? 0.014 : f.stare ? 0.04 : f.eye, 0.03)
-          if (dressed === 'face') { tint(wear.brows); mark(m, limbs++, chin, nod, side * 0.085, 0.25 + f.brow, 0.175, side * f.frown, 0.095, 0.024, 0.03) }
+          if (face) { tint(wear.brows); mark(m, limbs++, chin, nod, side * 0.085, 0.25 + f.brow, 0.175, side * f.frown, 0.095, 0.024, 0.03) }
         }
-        if (dressed === 'face') {
+        if (face) {
           const z = wear.bearded ? 0.2 : 0.17, y = 0.085, lip = wear.bearded ? LIPS : MOUTH
           if (f.open) {
             tint(MOUTH); mark(m, limbs++, chin, nod, 0, y, z, 0, f.wide * 2, f.open, 0.03)

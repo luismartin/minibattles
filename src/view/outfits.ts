@@ -1,5 +1,4 @@
 import type { Sim } from '../sim/sim'
-import { WEAPONS } from '../sim/weapons'
 
 /** Color lineal, como los que usa la gráfica. */
 export type RGB = readonly [number, number, number]
@@ -83,6 +82,6 @@ const cache = new WeakMap<Sim, Outfit[]>()
 /** Ropa de todo el ejército. Se reparte una vez, con las armas de salida: quien saca el cuchillo no se cambia. */
 export function wardrobe(sim: Sim): Outfit[] {
   let all = cache.get(sim)
-  if (!all) cache.set(sim, all = Array.from({ length: sim.n }, (_, i) => dress(WEAPONS[sim.weapon[i]].id, i)))
+  if (!all) cache.set(sim, all = Array.from({ length: sim.n }, (_, i) => dress(sim.cfg.squads[sim.squad[i]].weapon, i)))
   return all
 }
