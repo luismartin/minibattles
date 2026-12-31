@@ -1134,6 +1134,79 @@ describe('moral por contagio', () => {
   }, 30000)
 })
 
+describe('fuego de supresión', () => {
+  type Inner = { shoot(i: number, t: number, w: object, d: number): void; explode(x: number, y: number, z: number, w: object, team: number): void; daunt(i: number, a: number): void }
+  const arm = (id: string) => WEAPONS.find(w => w.id === id)!
+  /** Un tirador en el centro y enemigos a 30 m, separados `z` metros de su línea de tiro. */
+  const range = (weapon: string, z: number[], extra: Partial<Squad> = {}) => {
+    const s = new Sim({ squads: [squad(0, weapon, 1), { ...squad(1, 'espada', z.length), ...extra }], friendlyFire: true, fleeRatio: 9, seed: 5 })
+    s.x[0] = 0; s.z[0] = 0
+    z.forEach((v, k) => { s.x[k + 1] = 30; s.z[k + 1] = v })
+    s.y.fill(0)
+    ;(s as unknown as { buildGrid(): void }).buildGrid()
+    return s
+  }
+  it('R89 las balas que pasan cerca agachan aunque no den; las que pasan lejos, no, y a los suyos tampoco', () => {
+    const aim = { ...arm('metralleta'), spread: 0 }
+    const s = range('metralleta', [1.2, 0]); s.x[2] = 45; (s as unknown as { buildGrid(): void }).buildGrid()
+    ;(s as unknown as Inner).shoot(0, 2, aim, 45) // dispara al de detrás, y pasa rozando al primero
+    expect(s.pinned[1]).toBeCloseTo(aim.daunt); expect(s.hp[1]).toBe(100)
+    const far = range('metralleta', [6, 0]), v = far as unknown as Inner
+    v.shoot(0, 2, aim, 30)
+    expect(far.pinned[1]).toBe(0)
+    const own = range('metralleta', [1.2, 0]); own.team[1] = 0
+    ;(own as unknown as { buildGrid(): void }).buildGrid(); (own as unknown as Inner).shoot(0, 2, aim, 30)
+    expect(own.pinned[1]).toBe(0)
+  })
+  it('R89 una explosión agacha más allá de lo que hiere, y una bala de cañón, a los que pasa rozando', () => {
+    const s = range('canon', [0, 11, 40]), u = s as unknown as Inner
+    u.explode(30, 0, 0, arm('canon'), 0)
+    expect(s.pinned[2]).toBeGreaterThan(0.5); expect(s.hp[2]).toBe(100); expect(s.pinned[3]).toBe(0)
+    const b = range('canon-bala', [1.8, 9])
+    b.shots = 1; b.sx[0] = 10; b.sy[0] = 1; b.svx[0] = 45; b.svy[0] = 1; b.sweapon[0] = WEAPONS.indexOf(arm('canon-bala')); b.sage[0] = 1
+    let most = 0
+    for (let k = 0; k < 30; k++) { b.x[1] = 30; b.z[1] = 1.8; b.x[2] = 30; b.z[2] = 9; b.cool.fill(9); b.step(); most = Math.max(most, b.pinned[1]); expect(b.pinned[2]).toBe(0) }
+    expect(most).toBeGreaterThan(0.2); expect(b.hp[1]).toBe(100)
+  })
+  it('R89 agachados avanzan mucho menos, y se rehacen en unos segundos', () => {
+    const walk = (pinned: number) => {
+      const s = battle(['espada', 1], ['espada', 1]), from = s.x[0]
+      for (let t = 0; t < 3; t += DT) { if (pinned) s.pinned[0] = pinned; s.step() }
+      return s.x[0] - from
+    }
+    expect(walk(1)).toBeLessThan(walk(0) * 0.5); expect(walk(1)).toBeGreaterThan(0)
+    const s = battle(['espada', 1], ['espada', 1]); s.pinned[0] = 1
+    run(s, 1); expect(s.crouch(0)).toBeGreaterThan(0.5); run(s, 3.5); expect(s.crouch(0)).toBe(0)
+  })
+  it('R89 metralletas y cañones agachan a una turba que avanza; flechas y espadas, no', () => {
+    const low = (weapon: string, count: number) => {
+      const s = battle([weapon, count], ['garrote', 200], { seed: 2 }, 22)
+      let most = 0
+      run(s, 14, () => { let k = 0; for (let i = count; i < s.n; i++) if (s.crouch(i) > 0.3) k++; most = Math.max(most, k) })
+      return most
+    }
+    expect(low('metralleta', 25)).toBeGreaterThan(15); expect(low('canon', 4)).toBeGreaterThan(15)
+    expect(low('arco', 60)).toBe(0); expect(low('espada', 60)).toBe(0)
+  })
+  it('R90 agachado se ofrece menos blanco', () => {
+    const hits = (pinned: number) => {
+      const s = range('metralleta', [0]), u = s as unknown as Inner
+      let n = 0
+      for (let k = 0; k < 600; k++) { s.hp[1] = 100; s.state[1] = St.Fight; s.timer[1] = 0; s.pinned[1] = pinned; u.shoot(0, 1, arm('metralleta'), 30); if (s.hp[1] < 100 || s.state[1] !== St.Fight) n++ }
+      return n
+    }
+    expect(hits(1)).toBeLessThan(hits(0) * 0.85); expect(hits(1)).toBeGreaterThan(30)
+  })
+  it('R90 ni los jinetes ni quienes se baten ni quienes huyen se agachan', () => {
+    const rider = range('metralleta', [0], { mount: 'horse' }); (rider as unknown as Inner).daunt(1, 1)
+    expect(rider.pinned[1]).toBe(0)
+    const s = battle(['espada', 2], ['espada', 2]); s.pinned.fill(1)
+    expect(s.crouch(0)).toBe(1)
+    s.mate[0] = 2; s.mate[2] = 0; expect(s.crouch(0)).toBe(0)
+    s.state[1] = St.Flee; expect(s.crouch(1)).toBe(0)
+  })
+})
+
 describe('oficiales y estandartes', () => {
   type Inner = { spread(dt: number): void; command(): void; morale(): void }
   const led = (count = 40, lead = true, seed = 1, weapon = 'espada') => new Sim({ squads: [{ ...squad(0, weapon, count), lead }, squad(1, 'espada', 120)], friendlyFire: true, fleeRatio: 2, seed })

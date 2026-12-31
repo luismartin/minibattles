@@ -84,6 +84,11 @@ Todo lo que se ha pedido para Minibattles. Cada regla tiene al menos una prueba 
 - **R49** Nadie dispara a quien cruza el arma con un compañero; si eso los deja sin blancos, algunos arqueros sacan el cuchillo y acuden.
 - **R63** Los tiradores que se quedan sin blanco limpio no esperan parados: si detrás hay tiradores o artillería despejados, rodean la refriega y se acercan hasta tenerlos a tiro.
 
+## Fuego de supresión
+
+- **R89** Bajo fuego de fusiles, metralletas, explosivos o artillería, los soldados se agachan y avanzan menos aunque no les den. En unos segundos sin disparos cerca se rehacen. Se ve con cualquier detalle.
+- **R90** Agachado se ofrece menos blanco. No se agachan los jinetes, ni quienes se baten cuerpo a cuerpo, ni quienes huyen.
+
 ## Artillería y fuego
 
 - **R55** Hay tres niveles de cañón, de menos a más destructivo: de bala (siglos XVII a XIX), de granada y moderno.

@@ -189,6 +189,23 @@ test.describe('capturas', () => {
     await matches(page, info, `mando-${level}`)
   })
 
+  test('R89 agachados bajo el fuego, junto a los que no lo están', async ({ page }, info) => {
+    await open(page, { still: true })
+    await detail(page, 'vestidos')
+    await pose(page, 'Llanura', ['espada', 'rifle', 'metralleta', 'arco'].flatMap((weapon): Troop[] => ([0, 1] as const).map(team => ({ team, weapon, count: 3, x: 0, z: 0 }))), { zoom: 11 })
+    await put(page, s => {
+      window.mb.view.yaw = -0.3; window.mb.view.pitch = 0.5; window.mb.view.look.set(0, 0.4, 0.2)
+      s.time = 0.4
+      for (let i = 0; i < s.n; i++) {
+        const row = s.squad[i] >> 1, team = s.team[i]
+        s.x[i] = s.px[i] = (row - 1.5) * 3 + (team ? 0.7 : -0.7); s.z[i] = s.pz[i] = (i % 3 - 1) * 2
+        s.heading[i] = -0.6; s.cool[i] = 9; s.pinned[i] = team ? 1 : 0
+        if (i % 3 === 1) s.vz[i] = 1.2
+      }
+    })
+    await matches(page, info, 'agachados')
+  })
+
   test('R29 jinetes y elefantes, vivos y caídos', async ({ page }, info) => {
     await open(page, { still: true })
     await pose(page, 'Llanura', [
