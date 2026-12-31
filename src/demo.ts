@@ -77,7 +77,7 @@ export const KINDS: Kind[] = [
     armies: r => [[{ weapon: 'pica', share: 5 }, { weapon: pick(r, ['lanza', 'arco']), share: 2 }], [{ weapon: 'espada', share: 5, shield: r() < 0.5 }, { weapon: 'espada', share: 1, mount: 'horse', wings: true }]],
   },
   {
-    name: 'Carga de caballería', size: [240, 750], lands: [...OPEN, 'Aldea'], plans: ['frente', 'frente', 'cerco'], gap: [20, 28], edge: 0.9, ring: 1.02, drill: 0.8, sway: { mud: 0.93, storm: 0.94 },
+    name: 'Carga de caballería', size: [240, 750], lands: [...OPEN, 'Aldea'], plans: ['frente', 'frente', 'cerco'], gap: [20, 28], edge: 0.97, ring: 1.1, drill: 0.8, sway: { mud: 0.93, storm: 0.94 },
     armies: r => [[{ weapon: pick(r, ['espada', 'espada', 'pica']), share: 6, mount: 'horse' }], [{ weapon: 'pica', share: 3 }, { weapon: 'espada', share: 4, shield: r() < 0.5 }, { weapon: 'arco', share: 2 }]],
   },
   {
@@ -88,7 +88,7 @@ export const KINDS: Kind[] = [
     },
   },
   {
-    name: 'Arqueros a caballo', size: [220, 620], lands: ['Llanura', 'Colinas'], plans: ['frente', 'cerco'], gap: [22, 30], edge: 0.82, drill: 0.75, sway: { rain: 1.02, mud: 0.845, fog: 1.05, storm: 1.05 },
+    name: 'Arqueros a caballo', size: [220, 620], lands: ['Llanura', 'Colinas'], plans: ['frente', 'cerco'], gap: [22, 30], edge: 1.08, drill: 0.75, sway: { rain: 1.02, mud: 0.845, fog: 1.05, storm: 1.05 },
     armies: () => [[{ weapon: 'arco', share: 4, mount: 'horse' }, { weapon: 'espada', share: 2, mount: 'horse', wings: true }], [{ weapon: 'espada', share: 5, shield: true }, { weapon: 'arco', share: 2 }]],
   },
   {
@@ -100,7 +100,7 @@ export const KINDS: Kind[] = [
     armies: r => [[{ weapon: 'espada', share: 5, shield: r() < 0.5 }, { weapon: 'catapulta', share: 1.5 }, { weapon: 'catapulta-fuego', share: 1.5 }], [{ weapon: 'espada', share: 5 }, { weapon: 'arco', share: 2 }]],
   },
   {
-    name: 'Mosquetes y cañones', size: [180, 560], lands: OPEN, plans: ['frente'], gap: [26, 34], slow: { rifle: 2.6 }, edge: 1.07,
+    name: 'Mosquetes y cañones', size: [180, 560], lands: OPEN, plans: ['frente'], gap: [26, 34], slow: { rifle: 2.6 }, edge: 0.88,
     armies: r => [[{ weapon: 'rifle', share: 5 }, { weapon: 'canon-bala', share: 1.5 }], [{ weapon: 'rifle', share: 3 }, { weapon: 'espada', share: 3, mount: 'horse', wings: r() < 0.6 }, { weapon: 'canon-bala', share: 1 }]],
   },
   {

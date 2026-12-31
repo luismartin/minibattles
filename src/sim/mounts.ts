@@ -21,7 +21,7 @@ export interface Mount {
   /** Atropello: velocidad mínima y daño. */
   trampleSpeed: number
   trample: number
-  /** Vida (fracción) por debajo de la cual se desboca y tira al jinete. */
+  /** Vida (fracción) por debajo de la cual, malherido, tira al jinete. */
   panic: number
   /** Separación en formación y máximo por bando. */
   gap: number
@@ -30,8 +30,8 @@ export interface Mount {
 
 export const MOUNTS: Record<Exclude<MountId, 'foot'>, Mount> = {
   horse: {
-    id: 'horse', name: 'A caballo', hp: 220, speed: 4.2, charge: 9.5, agility: 0.06, turn: 2.4, radius: 0.75, seat: 0.75, mass: 5,
-    cover: 0.82, trampleSpeed: 3.2, trample: 52, panic: 0.25, gap: 2.1, max: 600,
+    id: 'horse', name: 'A caballo', hp: 250, speed: 4.2, charge: 9.5, agility: 0.06, turn: 2.4, radius: 0.75, seat: 0.75, mass: 5,
+    cover: 0.82, trampleSpeed: 3.2, trample: 52, panic: 0.12, gap: 2.1, max: 600,
   },
   elephant: {
     id: 'elephant', name: 'En elefante', hp: 1500, speed: 2, charge: 4.4, agility: 0.04, turn: 1.1, radius: 1.6, seat: 2.7, mass: 40,
@@ -60,8 +60,13 @@ export interface Beast {
   /** Distancia recorrida: marca el paso de las patas. */
   gait: number
   cool: number
-  /** Segundos que le quedan desbocado. */
+  /** Segundos que le quedan huyendo sin jinete. */
   panic: number
+  /** Desbocado: no se calma, arrolla a quien pille y no para hasta salir del tablero por (gx, gz); `gone`, ya ha salido. */
+  bolt: boolean; gone: boolean
+  gx: number; gz: number
+  /** Segundos hasta mirar si avanza hacia la salida, y lo que le quedaba la última vez. */
+  check: number; left: number
   /** Caballería atascada en la refriega: se aparta y vuelve a cargar. */
   stall: number; wheel: number
 }

@@ -39,7 +39,7 @@ El juego queda en http://localhost:5188.
 - `npm run test:navegador`: el juego en el Chrome instalado; maneja la página como lo haría una persona y compara lo que se dibuja con las capturas de `test/navegador/capturas/`
 - `npm run capturas`: rehace esas capturas cuando el dibujo cambia a propósito. Hay que mirarlas antes de darlas por buenas
 - `npm run romper`: estropea el juego a propósito, de una avería en una, y comprueba que alguna prueba se da cuenta. Tarda mucho; `npm run romper -- R05` prueba solo las de una regla
-- `npm run medir`: juega miles de batallas sin dibujo y resume quién gana y quién queda en pie; sirve para equilibrar. `npm run medir -- demo` mide las de la demostración
+- `npm run medir`: juega miles de batallas sin dibujo y resume quién gana y quién queda en pie; sirve para equilibrar. `npm run medir -- demo` mide las de la demostración, y `npm run medir -- ejemplos`, las de ejemplo
 - `npm run build`: versión para publicar, en `dist/`
 
 ## Publicación

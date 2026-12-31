@@ -5,7 +5,7 @@ Todo lo que se ha pedido para Minibattles. Cada regla tiene al menos una prueba 
 ## Tablero
 
 - **R01** Mundo en miniatura: tablero blanco, acotado y con grosor, que flota sobre un vacío negro.
-- **R02** Nadie puede salir del tablero, ni siquiera por los aires. La única excepción es quien escapa huyendo (R74).
+- **R02** Nadie puede salir del tablero, ni siquiera por los aires. Las únicas excepciones son quien escapa huyendo (R74) y el caballo desbocado (R111).
 - **R03** Se puede añadir relieve, árboles, rocas y edificios.
 - **R04** El tablero se puede ampliar.
 - **R05** Los edificios se destruyen.
@@ -132,7 +132,13 @@ Todo lo que se ha pedido para Minibattles. Cada regla tiene al menos una prueba 
 - **R30** Los caballos y los elefantes tienen su propia vida.
 - **R31** Quien va montado está más protegido de los de a pie; lo derriban sobre todo los proyectiles.
 - **R32** Si el animal cae o queda malherido, el jinete cae, se recompone y lucha a pie.
-- **R40** Un animal sin jinete escapa con rumbo natural, sin girar sobre sí mismo ni temblar, y acaba calmándose.
+- **R40** Un animal sin jinete escapa con rumbo natural, sin girar sobre sí mismo ni temblar, y acaba calmándose, salvo el caballo que se desboca (R108).
+- **R106** Los caballeros aguantan: no acaban casi todos los caballos sin jinete. Malherido, el jinete se agarra a la silla y se retira a caballo; solo cae si muere, si agoniza o si pierde al animal.
+- **R107** Al cargar al galope, los primeros en chocar salen algo despedidos: unos mueren en el acto, otros quedan moribundos o malheridos y otros solo caen. La armadura amortigua, y las picas bien plantadas siguen parando al caballo.
+- **R108** Un caballo sin jinete que huye puede desbocarse, y es más probable cuanto mayor es el fragor que lo rodea. Lejos de la lucha, no; una explosión cercana también puede desbocarlo.
+- **R109** El caballo desbocado derriba a todos a su paso, sean del bando que sean, también con el daño amigo desactivado.
+- **R110** Quien se lo encuentra de cara puede golpearlo para defenderse. En cuanto pasa de largo deja de interesarle, y nadie lo persigue.
+- **R111** El caballo desbocado siempre sale del escenario, aunque no se permita escapar. No cuenta como soldado huido ni retrasa el final.
 
 ## Inteligencia
 

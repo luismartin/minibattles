@@ -5,6 +5,7 @@ import { Sim, St } from '../src/sim/sim'
 import { Terrain } from '../src/sim/terrain'
 import { KINDS, LIMIT, stage } from '../src/demo'
 import type { WeatherId } from '../src/sim/weather'
+import { LANDS as GROUNDS, PRESETS } from '../src/presets'
 
 type Troop = [weapon: string, count: number, mount?: 'horse' | 'elephant', shield?: boolean, extra?: Partial<Squad>]
 const LED = { lead: true }, LIGHT = { armor: 'light' as const }, HEAVY = { armor: 'heavy' as const }
@@ -107,6 +108,19 @@ export function play(army: string, land: string, scale: number, seed: number) {
 
 /** Con TACTICAS=A, B o no, solo deciden tácticas las tropas de ese bando, o ninguna. */
 function deciding(): [boolean, boolean] | undefined { const who = process.env.TACTICAS; return who ? [who === 'A', who === 'B'] : undefined }
+
+export const EXAMPLES = PRESETS.map(p => p.name)
+/** Una batalla de ejemplo, tal como se elige en el menú. `force`: por cuánto se multiplica el segundo ejército, para igualarla. */
+export function playExample(k: number, seed: number, force = 1) {
+  setBoard(1)
+  const p = PRESETS[k], g = GROUNDS[p.land ?? 'Llanura']
+  const s = new Sim({
+    squads: p.rows.map(([team, weapon, count, x0, z0, x1, z1, extra], id) => ({ id, team, weapon, count: Math.max(1, Math.round(count * (team ? force : 1))), ...extra, rect: { x0, z0, x1, z1 } })),
+    terrain: new Terrain({ seed: seed * 17 + 3, ...g }), weather: p.weather, friendlyFire: true, fleeRatio: 2, seed,
+  })
+  while (s.winner < 0 && s.time < 600) { s.step(); s.tracers.length = s.stuck.length = s.blasts.length = s.wrecks.length = 0 }
+  return { example: p.name, seed, winner: s.winner, time: s.time }
+}
 
 export const SHOWS = KINDS.map(k => k.name)
 /** Una batalla de la demostración. `margin`: parte del ejército vencedor que sigue en pie; `first`: si gana el primero de su lista. */

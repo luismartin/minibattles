@@ -625,6 +625,14 @@ describe('figuras de los soldados', () => {
     expect(d.trunk[31]).toBe(1)
   })
 
+  it('R111 el caballo desbocado que ha salido del escenario deja de dibujarse', () => {
+    const s = pair('espada', { mount: 'horse' })
+    const beasts = () => drawBeasts(s, 1, s.terrain, team, new Float32Array(16 * 99), new Float32Array(3 * 99))
+    const two = beasts()
+    s.beasts[0].gone = true
+    expect(beasts()).toBe(two / 2)
+  })
+
   it('R66 todo el cuerpo es del color del bando, sin petos', () => {
     const d = draw(pair())
     for (let i = 0; i < 2; i++) {
