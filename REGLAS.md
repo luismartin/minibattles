@@ -78,6 +78,14 @@ Todo lo que se ha pedido para Minibattles. Cada regla tiene al menos una prueba 
 - **R87** Con mando a la vista, los arqueros sin blanco limpio no se lanzan por su cuenta al cuerpo a cuerpo: guardan el puesto y, si asoma una retaguardia expuesta, avanzan todos juntos a por ella.
 - **R88** Se distinguen con cualquier detalle y también de lejos: el oficial, por el penacho dorado y la capa clara; el estandarte, por el asta y el paño de su bando.
 
+## Tácticas de grupo
+
+- **R95** La infantería cuerpo a cuerpo con mando decide sola su táctica, según lo que tiene delante: muro, cuadro, retirada o reserva. Obedecen quienes ven al oficial o al estandarte; si los pierden, cada uno pelea por su cuenta. No cambia de táctica sin parar ni se queda formando.
+- **R96** Muro: con escudos, ante flechas, jinetes o infantería, cierra filas y avanza al paso con los escudos solapados. Paran más, también por el flanco, y aguantan mejor a un caballo, pero no protegen la espalda y las bombas hacen estragos.
+- **R97** Cuadro: ante la caballería, los piqueros forman un cuadro hueco con las picas hacia fuera por los cuatro lados y los jefes en medio. Si los jinetes no se acercan, lo deshacen.
+- **R98** Retirada: tras perder gente, y si allí son muchos menos, retrocede sin dar la espalda, hacia los suyos si los tiene detrás, y se desgasta menos. No es una huida ni cuenta como tal. Ante jinetes no lo intenta.
+- **R99** Reserva: la tropa que empieza detrás de otra de infantería la sigue a distancia, sin pelear, y acude entera donde la línea se abre.
+
 ## Arqueros
 
 - **R48** Los arqueros no dominan: en ejércitos mixtos no suelen quedar solo ellos. Las flechas pierden fuerza con la distancia.

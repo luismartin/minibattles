@@ -34,6 +34,8 @@ interface Kind {
   edge: number
   /** La misma relación cuando el primero rodea al segundo, si cambia. */
   ring?: number
+  /** Cuánto se rebaja además el segundo si lleva mando, porque aquí sus muros o sus cuadros le valen mucho más. */
+  drill?: number
   /** Armas que aquí disparan más despacio, para que no acaben en segundos: cuántas veces más. */
   slow?: Record<string, number>
   /** Los dos ejércitos. En una emboscada o un cerco, el primero es el que ataca desde fuera. */
@@ -47,7 +49,9 @@ const WORTH: Record<string, number> = {
 }
 const CLAD = { none: 1, light: 1.04, heavy: 1.08 }
 const RIDE = { foot: 1, horse: 2.2, elephant: 14 }
-const worth = (t: Troop) => WORTH[t.weapon] * RIDE[t.mount ?? 'foot'] * (t.shield ? 1.3 : 1) * (t.lead ? 1.04 : 1) * CLAD[t.armor ?? 'none']
+/** Lo que aporta el mando: más a quien con él forma muros de escudos o cuadros de picas. */
+const charge = (t: Troop) => (!t.lead ? 1 : t.mount === 'horse' || t.mount === 'elephant' ? 1.04 : t.shield ? 1.2 : t.weapon === 'pica' ? 1.12 : 1.04)
+const worth = (t: Troop) => WORTH[t.weapon] * RIDE[t.mount ?? 'foot'] * (t.shield ? 1.3 : 1) * charge(t) * CLAD[t.armor ?? 'none']
 
 const pick = <T>(r: Rnd, list: readonly T[]) => list[Math.min(list.length - 1, Math.floor(r() * list.length))]
 const between = (r: Rnd, a: number, b: number) => a + (b - a) * r()
@@ -62,7 +66,7 @@ export const KINDS: Kind[] = [
     },
   },
   {
-    name: 'Muro de escudos', size: [260, 800], lands: ['Llanura', 'Colinas', 'Bosque', 'Montaña'], plans: ['frente'], edge: 1.18,
+    name: 'Muro de escudos', size: [260, 800], lands: ['Llanura', 'Colinas', 'Bosque', 'Montaña'], plans: ['frente'], edge: 1.13,
     armies: r => [[{ weapon: 'espada', share: 5, shield: true, tight: true }, { weapon: 'arco', share: 2 }], [{ weapon: 'garrote', share: 3 }, { weapon: 'espada', share: 3 }, { weapon: pick(r, ['arco', 'lanza']), share: 2 }]],
   },
   {
@@ -70,7 +74,7 @@ export const KINDS: Kind[] = [
     armies: r => [[{ weapon: 'pica', share: 5 }, { weapon: pick(r, ['lanza', 'arco']), share: 2 }], [{ weapon: 'espada', share: 5, shield: r() < 0.5 }, { weapon: 'espada', share: 1, mount: 'horse', wings: true }]],
   },
   {
-    name: 'Carga de caballería', size: [240, 750], lands: [...OPEN, 'Aldea'], plans: ['frente', 'frente', 'cerco'], gap: [20, 28], edge: 0.9, ring: 1.02,
+    name: 'Carga de caballería', size: [240, 750], lands: [...OPEN, 'Aldea'], plans: ['frente', 'frente', 'cerco'], gap: [20, 28], edge: 0.9, ring: 1.02, drill: 0.8,
     armies: r => [[{ weapon: pick(r, ['espada', 'espada', 'pica']), share: 6, mount: 'horse' }], [{ weapon: 'pica', share: 3 }, { weapon: 'espada', share: 4, shield: r() < 0.5 }, { weapon: 'arco', share: 2 }]],
   },
   {
@@ -81,7 +85,7 @@ export const KINDS: Kind[] = [
     },
   },
   {
-    name: 'Arqueros a caballo', size: [220, 620], lands: ['Llanura', 'Colinas'], plans: ['frente', 'cerco'], gap: [22, 30], edge: 0.82,
+    name: 'Arqueros a caballo', size: [220, 620], lands: ['Llanura', 'Colinas'], plans: ['frente', 'cerco'], gap: [22, 30], edge: 0.82, drill: 0.75,
     armies: () => [[{ weapon: 'arco', share: 4, mount: 'horse' }, { weapon: 'espada', share: 2, mount: 'horse', wings: true }], [{ weapon: 'espada', share: 5, shield: true }, { weapon: 'arco', share: 2 }]],
   },
   {
@@ -115,11 +119,11 @@ export const KINDS: Kind[] = [
     armies: r => [[{ weapon: 'punos', share: 4 }, { weapon: 'garrote', share: 3 }], [{ weapon: 'espada', share: 3, shield: true, tight: true }, { weapon: pick(r, ['metralleta', 'rifle']), share: 4 }]],
   },
   {
-    name: 'Emboscada', size: [240, 700], lands: ['Bosque', 'Montaña', 'Pedregal'], plans: ['emboscada'], edge: 0.92,
+    name: 'Emboscada', size: [240, 700], lands: ['Bosque', 'Montaña', 'Pedregal'], plans: ['emboscada'], edge: 0.95,
     armies: r => [[{ weapon: 'garrote', share: 3 }, { weapon: 'espada', share: 2 }, { weapon: pick(r, ['arco', 'lanza']), share: 1 }], [{ weapon: 'espada', share: 5, shield: true }, { weapon: 'pica', share: 1 }]],
   },
   {
-    name: 'Cercados', size: [240, 700], lands: ALL, plans: ['cerco'], edge: .95,
+    name: 'Cercados', size: [240, 700], lands: ALL, plans: ['cerco'], edge: 1.02,
     armies: r => [[{ weapon: 'espada', share: 4 }, { weapon: 'garrote', share: 2 }], [{ weapon: 'pica', share: 3 }, { weapon: 'espada', share: 3, shield: true }, { weapon: pick(r, ['arco', 'lanza']), share: 2 }]],
   },
   {
@@ -205,11 +209,11 @@ function around(outer: Unit[], inner: Unit[], sides: number, far: number, slim: 
 export function stage(kind: Kind, most: number, r: Rnd = Math.random, not = ''): Show {
   const land = pick(r, kind.lands.filter(l => l !== not))
   const [lo, hi] = kind.size, total = Math.min(most, lo * (hi / lo) ** r()), plan = pick(r, kind.plans)
-  const edge = (plan === 'cerco' && kind.ring) || kind.edge
   // Los ejércitos cambian de lado y de color: el primero de la lista no siempre es el bando A.
   const first = r() < 0.5 ? 0 : 1, sides = kind.armies(r)
   // Oficiales y estandartes: casi siempre en los dos ejércitos o en ninguno, y de vez en cuando en uno solo.
   const chiefs = r(), led = chiefs < 0.5 ? [true, true] : chiefs < 0.6 ? [true, false] : chiefs < 0.7 ? [false, true] : [false, false]
+  const edge = ((plan === 'cerco' && kind.ring) || kind.edge) * (led[1] ? kind.drill ?? 1 : 1)
   sides.forEach((t, i) => { if (led[i]) for (const q of t) q.lead = true })
   // Armaduras: un ejército va sin ellas, con ligeras o lo mejor armado que puede; la pesada, para quien pelea cuerpo a cuerpo.
   for (const army of sides) {

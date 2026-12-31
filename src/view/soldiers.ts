@@ -1,6 +1,7 @@
 import type * as THREE from 'three'
 import { DT, St, type Sim } from '../sim/sim'
 import type { Terrain } from '../sim/terrain'
+import { Tactic } from '../sim/tactics'
 import { KNIFE, WEAPONS } from '../sim/weapons'
 import { dismay, FACES, GAPING, mood, Mood, weariness } from './faces'
 import { EYE, LIPS, MOUTH, STEEL, TEETH, wardrobe, type Piece, type RGB } from './outfits'
@@ -275,8 +276,12 @@ export function drawSoldiers(sim: Sim, a: number, T: Terrain, colors: THREE.Colo
       const push = hit * 0.3
       rx = RIGHT * 0.26; ry = 0.3; rz = 0.05 + push; lx = RIGHT * 0.1; ly = 0.32; lz = 0.42 + push
       ahead = duel ? 0.7 : 1
+      // En reserva, la pica al hombro; en el cuadro, las filas de dentro la asoman por encima de las de fuera.
+      if (!duel && sim.tactics.post[i] === Tactic.Reserve) { dip = -1.45; ry = 0.35; rz = 0.2; ly = 0.6; lz = 0.24 }
+      else if (!duel && sim.tactics.post[i] === Tactic.Square) dip = -0.12 - (i % 3) * 0.07
     } else if (melee) {
-      if (wl) { rx = RIGHT * 0.36; ry = 0.55 - hit * 0.25; rz = 0.3 + hit * 0.3; dip = -0.9 + hit * 1.3 }
+      if (wl && !hit && sim.tactics.post[i] === Tactic.Retreat) { rx = RIGHT * 0.24; ry = 0.36; rz = 0.42; dip = -0.2 } // retrocede con el arma por delante
+      else if (wl) { rx = RIGHT * 0.36; ry = 0.55 - hit * 0.25; rz = 0.3 + hit * 0.3; dip = -0.9 + hit * 1.3 }
       else if (hit) { rx = RIGHT * 0.2; ry = 0.5; rz = 0.3 + hit * 0.35; lx = LEFT * 0.2; ly = 0.45; lz = 0.3 }
     } else if (w.engine) { // manos en la pieza; con el tiro, se tapa los oídos
       rx = RIGHT * (0.3 - hit * 0.08); lx = LEFT * (0.3 - hit * 0.08); ry = ly = 0.2 + hit * 0.62; rz = lz = 0.5 * (1 - hit)
@@ -328,8 +333,10 @@ export function drawSoldiers(sim: Sim, a: number, T: Terrain, colors: THREE.Colo
         A[8] = x; A[9] = oy; A[10] = z
         stand(yaw, tilt)
       } else { // por delante; en el duelo se cierra y sube a parar
-        lx = LEFT * (duel ? 0.22 : 0.3); ly = 0.3 + (duel ? hit * 0.14 : 0); lz = 0.36
-        block(out.shields, shields, lx, ly - 0.06, lz + 0.07, 0, 0, 0.6, 0.85, 0.09)
+        // En el muro va al frente, en alto y solapado con el del compañero.
+        const wall = sim.tactics.post[i] === Tactic.Wall && !duel
+        lx = LEFT * (duel ? 0.22 : wall ? 0.12 : 0.3); ly = (wall ? 0.42 : 0.3) + (duel ? hit * 0.14 : 0); lz = wall ? 0.44 : 0.36
+        block(out.shields, shields, lx, ly - 0.06, lz + 0.07, wall ? 0.16 : 0, 0, wall ? 0.98 : 0.6, wall ? 1.05 : 0.85, 0.09)
       }
       const c = shields++ * 3, add = fallen ? 0.12 : 0.3
       out.shieldsColor[c] = r * 0.6 + add; out.shieldsColor[c + 1] = g * 0.6 + add; out.shieldsColor[c + 2] = bl * 0.6 + add
