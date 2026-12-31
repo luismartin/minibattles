@@ -1489,15 +1489,17 @@ describe('formación, oficial a caballo y persecución', () => {
     return s
   }
   it('R112 con pocos enemigos huyendo y muchos amigos, solo persiguen los que están cerca; los demás se paran', () => {
-    const s = chase('espada'), x0 = s.x.slice()
+    const s = chase('espada')
+    for (let i = 0; i < 12; i++) { s.x[i] = 21 - i * 0.4; s.z[i] = (i % 4) * 1.5 - 1.5 } // doce a su lado: más de los seis que se encargan de ellos
+    const x0 = s.x.slice()
     let near = 0, far = 0
     for (let t = 0; t < 4; t += DT) { s.step(); for (let j = 60; j < 62; j++) s.state[j] = St.Flee }
-    for (let i = 0; i < 60; i++) { const went = Math.abs(s.x[i] - x0[i]) > 2; if (i < 6 && went) near++; if (i > 20 && went) far++ }
+    for (let i = 0; i < 60; i++) { const went = Math.abs(s.x[i] - x0[i]) > 2; if (i < 12 && went) near++; if (i > 20 && went) far++ }
     expect(s.hunting[0]).toBe(true)
-    expect(near).toBeGreaterThan(3); expect(far).toBe(0)
+    expect(near).toBeGreaterThan(8); expect(far).toBe(0)
   })
   it('R112 si aún son bastantes, o siguen luchando, van todos a por ellos', () => {
-    for (const s of [chase('espada', 40), chase('espada', 2, St.Fight)]) {
+    for (const s of [chase('espada', 16), chase('espada', 2, St.Fight)]) {
       const x0 = s.x.slice()
       for (let t = 0; t < 3; t += DT) { s.step(); if (s.n > 62) s.state.fill(St.Flee, 60) }
       expect(s.hunting[0]).toBe(false)
