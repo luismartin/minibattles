@@ -1,5 +1,6 @@
 // Juega miles de partidas sin dibujo en todos los núcleos y resume quién queda en pie.
 //   npm run medir -- [semillas por caso] [filtro de ejército] [carpeta donde está el paquete ya compilado]
+//   npm run medir -- demo [semillas por clase] [tope de soldados] [filtro de clase]: las batallas de la demostración
 // Con HUIDA=no, nadie puede escapar del tablero.
 import { availableParallelism, tmpdir } from 'node:os'
 import { mkdtempSync, writeFileSync } from 'node:fs'
@@ -8,17 +9,18 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads'
 
 if (!isMainThread) {
-  const { play } = await import(workerData)
-  parentPort.on('message', j => parentPort.postMessage(play(...j)))
+  const { play, playShow } = await import(workerData)
+  parentPort.on('message', j => parentPort.postMessage(typeof j[0] === 'number' ? playShow(...j) : play(...j)))
 } else {
-  const seeds = +(process.argv[2] ?? 8), only = process.argv[3] ?? '', out = process.argv[4] ?? mkdtempSync(join(tmpdir(), 'medir-'))
-  if (!process.argv[4]) {
+  const demo = process.argv[2] === 'demo', seeds = +(process.argv[demo ? 3 : 2] ?? (demo ? 40 : 8)), only = process.argv[3] ?? '', ready = demo ? undefined : process.argv[4], out = ready ?? mkdtempSync(join(tmpdir(), 'medir-'))
+  if (!ready) {
     const { build } = await import('vite')
     await build({ root: fileURLToPath(new URL('..', import.meta.url)), configFile: false, logLevel: 'error', publicDir: false, build: { ssr: 'tools/partidas.ts', outDir: out, emptyOutDir: false, rollupOptions: { output: { entryFileNames: 'partidas.mjs' } } } })
   }
-  const url = pathToFileURL(join(out, 'partidas.mjs')).href, { ARMIES, LANDS } = await import(url)
+  const url = pathToFileURL(join(out, 'partidas.mjs')).href, { ARMIES, LANDS, SHOWS } = await import(url)
   const jobs = [], sizes = process.env.TABLERO ? [+process.env.TABLERO] : [1, 1.5, 2]
-  for (const a of Object.keys(ARMIES)) if (new RegExp(only).test(a)) for (const l of Object.keys(LANDS)) for (const k of sizes) for (let s = 1; s <= seeds; s++) jobs.push([a, l, k, s])
+  if (demo) SHOWS.forEach((name, k) => { if (new RegExp(process.argv[5] ?? '').test(name)) for (let s = 1; s <= seeds; s++) jobs.push([k, +(process.argv[4] ?? 1100), s]) })
+  else for (const a of Object.keys(ARMIES)) if (new RegExp(only).test(a)) for (const l of Object.keys(LANDS)) for (const k of sizes) for (let s = 1; s <= seeds; s++) jobs.push([a, l, k, s])
   const games = [], total = jobs.length, t0 = performance.now()
   await Promise.all(Array.from({ length: Math.max(1, availableParallelism() - 3) }, () => new Promise((done, fail) => {
     const w = new Worker(fileURLToPath(import.meta.url), { workerData: url })
@@ -27,7 +29,7 @@ if (!isMainThread) {
     next()
   })))
   const stuck = games.filter(g => g.winner < 0)
-  if (stuck.length) console.log('SIN ACABAR', stuck.map(g => [g.army, g.land, g.scale, g.seed].join(', ')).join('; '))
+  if (stuck.length && !demo) console.log('SIN ACABAR', stuck.map(g => [g.army, g.land, g.scale, g.seed].join(', ')).join('; '))
   writeFileSync(join(out, 'partidas.json'), JSON.stringify(games))
   console.log(`${total} partidas en ${((performance.now() - t0) / 1000).toFixed(0)} s; detalle en ${out}`)
   const pct = v => `${(v * 100).toFixed(0)} %`.padStart(6), sum = (g, f) => g.reduce((s, x) => s + f(x), 0)
@@ -43,6 +45,12 @@ if (!isMainThread) {
       row.push(`arcos entre los que quedan ${pct(sum(both, share) / both.length)}; mayoría ${pct(sum(both, x => +(share(x) > 0.5)) / both.length)}; ≥90 % ${pct(sum(both, x => +(share(x) >= 0.9)) / both.length)}; solo arcos ${pct(sum(both, x => +(share(x) === 1)) / both.length)}`)
     }
     console.log(row.join('  '))
+  }
+  if (demo) for (const k of SHOWS) {
+    const g = games.filter(x => x.kind === k)
+    if (!g.length) continue
+    const t = g.map(x => x.time).sort((a, b) => a - b), at = p => t[Math.floor((t.length - 1) * p)].toFixed(0).padStart(4), m = g.map(x => x.margin).sort((a, b) => a - b)
+    console.log(`${k.padEnd(30)} gana el primero ${pct(sum(g, x => +x.first) / g.length)}  sin acabar ${sum(g, x => +(x.winner < 0))}  duración ${at(0)} ${at(0.1)} ${at(0.5)} ${at(0.9)} ${at(1)} s  quedan en pie del vencedor ${pct(m[m.length >> 1])}  soldados ${Math.min(...g.map(x => x.n))} a ${Math.max(...g.map(x => x.n))}`)
   }
   for (const a of Object.keys(ARMIES)) { const g = games.filter(x => x.army === a); if (g.length) show(a, g) }
   const mix = games.filter(x => /^(ejemplo|pequeño|grande|mitad|variado|con caballos)/.test(x.army))

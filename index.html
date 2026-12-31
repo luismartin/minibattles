@@ -18,6 +18,7 @@
   <nav id="menu" aria-label="Menú principal">
     <h1>Minibattles</h1>
     <button id="play" class="primary">Iniciar batalla</button>
+    <button id="demo">Demostración</button>
     <button class="gear"><svg aria-hidden="true"><use href="#gear" /></svg>Ajustes</button>
     <button class="full">Pantalla completa</button>
   </nav>
@@ -26,6 +27,7 @@
     <div id="score" aria-live="off"></div>
     <p id="hint" hidden></p>
     <div id="result" role="status" hidden></div>
+    <p id="caption" hidden></p>
     <button id="resume" hidden>En pausa. Seguir</button>
     <button id="burger" aria-label="Menú" aria-expanded="false" aria-controls="bar"><i></i><i></i><i></i></button>
     <div id="bar" hidden>
@@ -36,6 +38,7 @@
       <button id="center">Centrar</button>
       <button class="full">Pantalla completa</button>
       <button class="gear"><svg aria-hidden="true"><use href="#gear" /></svg>Ajustes</button>
+      <button id="next" hidden>Siguiente batalla</button>
       <button id="back">Volver a preparar</button>
       <button class="home">Menú principal</button>
     </div>
@@ -97,6 +100,7 @@
     <label class="field">Detalle de los soldados
       <select id="level"></select>
     </label>
+    <p id="demoNote" hidden>Cada batalla de la demostración trae sus propias reglas al azar. Si cambias alguna de aquí, desde ese momento mandan las tuyas.</p>
     <label class="check"><input type="checkbox" id="ff" checked /> Daño amigo</label>
     <label class="field"><span>Empiezan a huir con <output id="fleeOut"></output></span>
       <input type="range" id="flee" min="1.2" max="6" step="0.1" value="2" />
