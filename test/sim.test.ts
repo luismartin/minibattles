@@ -530,7 +530,8 @@ describe('monturas', () => {
       }
       // Zigzaguear alguna vez es natural; temblar serían decenas de cambios.
       expect(Math.max(...flips), `semilla ${seed}`).toBeLessThan(16)
-      for (const b of s.beasts) expect(Math.hypot(b.vx, b.vz)).toBeLessThan(0.3)
+      for (const b of s.beasts) if (!b.bolt) expect(Math.hypot(b.vx, b.vz)).toBeLessThan(0.3)
+      expect(s.beasts.some(b => !b.bolt)).toBe(true)
     }
   })
 
@@ -651,7 +652,7 @@ describe('vista y táctica', () => {
   it('R32 derribado de un caballo malherido, se levanta y lucha a pie', () => {
     const s = new Sim({ squads: [{ ...squad(0, 'espada', 1), mount: 'horse' }, squad(1, 'punos', 1)], friendlyFire: true, fleeRatio: 2, seed: 7 })
     const b = s.beasts[0]
-    ;(s as unknown as { hurtBeast(b: object, d: number): void }).hurtBeast(b, b.kind.hp * 0.8)
+    ;(s as unknown as { hurtBeast(b: object, d: number): void }).hurtBeast(b, b.kind.hp * 0.9)
     expect(b.dead).toBe(false)
     expect(s.mount[0]).toBeNull()
     let down = false
@@ -1459,21 +1460,21 @@ describe('caballería e infantería', () => {
   it('R50 la carga derriba a muchos infantes en el primer choque', () => {
     const shock = (weapon: string, shield = false) => {
       let hit = 0
-      for (let seed = 1; seed <= 5; seed++) {
+      for (let seed = 1; seed <= 12; seed++) {
         const s = charge(weapon, 120, seed, shield), down = new Set<number>()
         let first = -1
         run(s, 40, () => {
           for (let i = 60; i < s.n; i++) if (s.state[i] >= St.Wounded || (s.state[i] === St.Fight && s.timer[i] > 0)) down.add(i)
           if (first < 0 && down.size) first = s.time
-          if (first >= 0 && s.time > first + 3) s.winner = 2
+          if (first >= 0 && s.time > first + 2) s.winner = 2
         })
         hit += down.size
       }
-      return hit / 5
+      return hit / 12
     }
     const open = shock('espada')
     expect(open).toBeGreaterThan(35) // más de uno de cada cuatro
-    expect(shock('espada', true)).toBeLessThan(open)
+    expect(shock('espada', true)).toBeLessThan(open - 4)
   })
 
   /** Un jinete contra un infante, sin que nadie dé golpes: solo cuenta el encontronazo. */
@@ -1485,7 +1486,7 @@ describe('caballería e infantería', () => {
       const hp = b.hp
       for (let t = 0; t < 6 && s.hp[1] === 100 && !s.lunge[1]; t += DT) { s.cool.fill(9); s.step() }
       if (s.hp[1] < 100) hurt++
-      if (s.state[1] === St.Fight && s.timer[1] > 0) thrown++
+      if (s.air[1] || s.timer[1] > 0) thrown++
       if (s.lunge[1] && s.hp[1] === 100) stopped++
       if (b.hp < hp) speared++
     }
@@ -2025,5 +2026,169 @@ describe('tácticas de grupo', () => {
   it('R99 sin mando nadie guarda reserva, y con él nunca se queda mirando hasta el final', () => {
     expect(kind(line(1, {}), 2)).toBe(Tactic.None)
     for (let seed = 1; seed <= 6; seed++) { const s = line(seed); expect(until(s, 45, () => kind(s, 2) !== Tactic.Reserve), `semilla ${seed}`).toBe(true) }
+  })
+})
+
+describe('caballeros y caballos desbocados', () => {
+  type Inner = { hurt(i: number, d: number, l: number, x: number, z: number, p?: string): void; unseat(i: number): void; stampede(b: object): void; din(x: number, z: number): number }
+  const inner = (s: Sim) => s as unknown as Inner
+  const horsemen = (team: 0 | 1, count: number, x: number, extra: Partial<Squad> = {}): Squad => ({ id: team, team, weapon: 'espada', count, mount: 'horse', rect: { x0: x - 8, z0: -25, x1: x + 8, z1: 25 }, ...extra })
+  const foot = (team: 0 | 1, weapon: string, count: number, x: number, wide = 25, extra: Partial<Squad> = {}): Squad => ({ id: 5 + team, team, weapon, count, rect: { x0: x - 5, z0: -wide, x1: x + 5, z1: wide }, ...extra })
+  const make = (squads: Squad[], extra: Partial<BattleConfig> = {}) => new Sim({ squads, friendlyFire: true, fleeRatio: 2, seed: 7, ...extra })
+  /** Un caballo ya desbocado que corre hacia +x desde `x`, con quien haga falta delante. */
+  const loose = (men: Squad[], x = -30, extra: Partial<BattleConfig> = {}) => {
+    const s = make([horsemen(0, 1, x), ...men], extra), b = s.beasts[0]
+    inner(s).unseat(0)
+    s.state[0] = St.Dead; s.x[0] = -50; s.z[0] = -40
+    b.x = x; b.z = 0; b.heading = Math.PI / 2; b.vx = 9; b.vz = 0
+    inner(s).stampede(b)
+    b.gx = HALF_X; b.gz = 0
+    return { s, b }
+  }
+
+  it('R106 malherido, el jinete sigue en la silla y se retira a caballo; solo cae si muere o agoniza', () => {
+    const s = make([horsemen(0, 200, -30), foot(1, 'punos', 5, 40)])
+    for (let i = 0; i < 200; i++) { s.hp[i] = 60; inner(s).hurt(i, 35, 0, 1, 0, 'rider') }
+    let held = 0
+    for (let i = 0; i < 200; i++) {
+      if (s.state[i] === St.Wounded) throw new Error('jinete malherido descabalgado')
+      if (s.state[i] >= St.Dying) expect(s.mount[i]).toBeNull()
+      else { expect(s.mount[i]).not.toBeNull(); if (s.state[i] === St.Flee) held++ }
+    }
+    expect(held).toBeGreaterThan(60)
+    // Y esos se alejan al galope, montados.
+    const who = s.state.findIndex(v => v === St.Flee), x = s.x[who]
+    for (let t = 0; t < 2; t += DT) s.step()
+    expect(x - s.x[who]).toBeGreaterThan(5)
+  })
+
+  it('R106 en una batalla mixta no acaban casi todos los caballos sin jinete', () => {
+    let stray = 0, all = 0
+    for (let seed = 1; seed <= 4; seed++) {
+      const side = (t: 0 | 1): Squad[] => { const s = t ? 1 : -1; return [foot(t, 'espada', 120, s * 18), horsemen(t, 50, s * 34), foot(t, 'arco', 60, s * 48)] }
+      const s = run(make([...side(0), ...side(1)], { seed, friendlyFire: false }), 300)
+      stray += s.beasts.filter(b => b.rider < 0 && !b.dead && !b.gone).length; all += s.beasts.length
+    }
+    expect(stray / all).toBeLessThan(0.4)
+  }, 30000)
+
+  it('R107 los primeros en chocar salen despedidos, con suerte dispar; al paso, no', () => {
+    const shock = (v: number, armor: Squad['armor'] = 'none') => {
+      const fate = [0, 0, 0, 0, 0, 0]
+      let far = 0, high = 0
+      for (let seed = 1; seed <= 900; seed++) {
+        const s = make([horsemen(0, 1, -20), foot(1, 'punos', 1, 5, 25, { armor })], { seed }), b = s.beasts[0]
+        s.x[1] = 0; s.z[1] = 0; s.heading[1] = -Math.PI / 2; s.x[0] = b.x = -1.2; s.z[0] = b.z = 0
+        b.heading = Math.PI / 2
+        ;(s as unknown as { buildGrid(): void }).buildGrid()
+        ;(s as unknown as { trample(b: object, v: number): void }).trample(b, v)
+        fate[s.state[1]]++
+        if (!s.air[1]) continue
+        s.x[0] = -40; s.cool.fill(99); if (s.mount[0]) b.x = -40
+        for (let t = 0; t < 2 && s.air[1]; t += DT) { s.step(); high = Math.max(high, s.y[1]) }
+        far += s.x[1] / 900
+      }
+      return { fate, far, high }
+    }
+    const gallop = shock(9), walk = shock(4)
+    expect(gallop.fate[St.Dead]).toBeGreaterThan(120); expect(gallop.fate[St.Dying]).toBeGreaterThan(105)
+    expect(gallop.fate[St.Wounded]).toBeGreaterThan(150); expect(gallop.fate[St.Fight]).toBeGreaterThan(120)
+    expect(gallop.far).toBeGreaterThan(1.2); expect(gallop.far).toBeLessThan(6); expect(gallop.high).toBeGreaterThan(0.4)
+    expect(walk.far).toBe(0); expect(walk.fate[St.Dead] + walk.fate[St.Dying]).toBeLessThan(135)
+    const plate = shock(9, 'heavy').fate
+    expect(plate[St.Dead] + plate[St.Dying]).toBeLessThan((gallop.fate[St.Dead] + gallop.fate[St.Dying]) * 0.85)
+  })
+
+  it('R108 cuanto mayor es el fragor, más caballos sueltos se desbocan; lejos de la lucha, ninguno', () => {
+    const bolted = (men: number) => {
+      let k = 0
+      for (let seed = 1; seed <= 6; seed++) {
+        const s = make([horsemen(0, 20, 0), foot(1, 'punos', Math.max(1, men), men ? 0 : 55, 10)], { seed })
+        for (let i = 0; i < 20; i++) { inner(s).unseat(i); s.state[i] = St.Dead; s.beasts[i].x = (i % 5) * 2 - 4; s.beasts[i].z = Math.floor(i / 5) * 2 - 4 }
+        for (let t = 0; t < 1.5; t += DT) { for (let i = 20; i < s.n; i++) { s.cool[i] = 9; s.timer[i] = 1 } s.step() }
+        k += s.beasts.filter(b => b.bolt).length
+      }
+      return k / 120
+    }
+    const calm = bolted(0), few = bolted(8), many = bolted(80)
+    expect(calm).toBe(0)
+    expect(few).toBeGreaterThan(0); expect(many).toBeGreaterThan(few + 0.15); expect(many).toBeLessThan(1)
+  })
+  it('R108 una explosión cercana puede desbocarlo; ni al montado ni al que ya se ha calmado', () => {
+    const s = make([horsemen(0, 60, 0), foot(1, 'punos', 1, 55)])
+    for (let i = 0; i < 40; i++) inner(s).unseat(i)
+    s.beasts.forEach((b, i) => { b.x = 8 + (i % 3) * 0.1; b.z = 0; if (i >= 20) b.panic = 0 })
+    ;(s as unknown as { explode(x: number, y: number, z: number, w: unknown, t: number): void }).explode(0, 0, 0, WEAPONS.find(w => w.id === 'canon-granada'), 1)
+    const n = s.beasts.slice(0, 20).filter(b => b.bolt).length
+    expect(n).toBeGreaterThan(3); expect(n).toBeLessThan(18)
+    expect(s.beasts.slice(20).some(b => b.bolt)).toBe(false)
+  })
+
+  it('R109 derriba a todos a su paso, de los dos bandos, aun sin daño amigo', () => {
+    const felled = [0, 0]
+    for (let seed = 1; seed <= 10; seed++) {
+      const { s, b } = loose([foot(0, 'punos', 6, 0), foot(1, 'punos', 6, 10)], -20, { friendlyFire: false, seed })
+      for (let i = 1; i < s.n; i++) { s.x[i] = i <= 6 ? i * 1.5 : i * 1.5 + 3; s.z[i] = (i % 3 - 1) * 0.4; s.cool[i] = 99 }
+      const down = new Set<number>()
+      for (let t = 0; t < 5 && !b.gone; t += DT) {
+        for (let i = 1; i < s.n; i++) if (!down.has(i)) { s.x[i] = i <= 6 ? i * 1.5 : i * 1.5 + 3; s.z[i] = (i % 3 - 1) * 0.4; s.cool[i] = 99; s.mate[i] = -1 }
+        s.step()
+        for (let i = 1; i < s.n; i++) if (s.air[i] || s.timer[i] > 0 || s.state[i] >= St.Wounded) down.add(i)
+      }
+      for (const i of down) felled[s.team[i]]++
+    }
+    expect(felled[0]).toBeGreaterThan(40); expect(felled[1]).toBeGreaterThan(40)
+  })
+
+  it('R110 quien lo tiene de cara lo golpea; al pasar de largo lo deja ir y nadie lo persigue', () => {
+    const face = (side: number, weapon = 'espada') => {
+      let harm = 0
+      for (let seed = 1; seed <= 20; seed++) {
+        const { s, b } = loose([foot(1, weapon, 1, 0)], 0, { seed })
+        s.x[1] = side * 1.8; s.z[1] = 0; s.cool[1] = 0; b.cool = 9
+        ;(s as unknown as { buildGrid(): void }).buildGrid()
+        for (let k = 0; k < 20; k++) { s.lunge[1] = 0; (s as unknown as { fend(b: object): void }).fend(b) }
+        harm += b.kind.hp - b.hp
+      }
+      return harm
+    }
+    expect(face(1)).toBeGreaterThan(300); expect(face(1, 'arco')).toBeGreaterThan(100)
+    expect(face(-1)).toBe(0)
+    // También en plena batalla, sin que nadie se lo mande.
+    let met = 0
+    for (let seed = 1; seed <= 10; seed++) {
+      const { s, b } = loose([foot(1, 'pica', 6, 0, 2)], -14, { seed })
+      for (let t = 0; t < 3 && !b.dead; t += DT) { b.cool = 9; for (let i = 1; i < s.n; i++) s.cool[i] = Math.min(s.cool[i], 0.2); s.step() }
+      if (b.hp < b.kind.hp) met++
+    }
+    expect(met).toBeGreaterThan(5)
+    // Los que quedan atrás no corren tras él: siguen hacia su enemigo.
+    const { s, b } = loose([foot(1, 'espada', 10, -10), foot(0, 'punos', 10, -45)], 0)
+    for (let i = 1; i <= 10; i++) s.x[i] = -4
+    for (let t = 0; t < 4; t += DT) s.step()
+    expect(b.x).toBeGreaterThan(25)
+    for (let i = 1; i <= 10; i++) expect(s.x[i]).toBeLessThan(0)
+  })
+
+  for (const escape of [true, false]) it(`R111 R02 siempre sale del escenario ${escape ? '' : 'aunque no se pueda escapar '}y no cuenta como huido`, () => {
+    for (let seed = 1; seed <= 12; seed++) {
+      const terrain = new Terrain({ seed, relief: 0.6, trees: 110, rocks: 36, houses: 10 })
+      const s = make([horsemen(0, 12, 0), foot(1, 'punos', 1, 50)], { seed, terrain, escape })
+      for (let i = 0; i < 12; i++) { inner(s).unseat(i); s.state[i] = St.Dead; const b = s.beasts[i]; b.heading = i * 0.5; inner(s).stampede(b) }
+      s.winner = 1 // también después de acabar
+      for (let t = 0; t < 40; t += DT) {
+        s.step()
+        for (const b of s.beasts) if (Math.abs(b.x) > HALF_X || Math.abs(b.z) > HALF_Z) throw new Error('fuera sin haber salido por el borde')
+      }
+      expect(s.beasts.every(b => b.gone || b.dead), `semilla ${seed}`).toBe(true)
+      expect(s.beasts.filter(b => b.gone).length).toBe(12)
+      expect(s.counts[0].gone).toBe(0)
+    }
+  }, 20000)
+  it('R111 un caballo desbocado no retrasa el final', () => {
+    const { s, b } = loose([foot(1, 'espada', 3, 0), foot(0, 'punos', 1, 45)])
+    s.state[4] = St.Dead
+    s.step()
+    expect(b.gone).toBe(false); expect(s.winner).toBe(1)
   })
 })

@@ -1,6 +1,7 @@
 // Juega miles de partidas sin dibujo en todos los núcleos y resume quién queda en pie.
 //   npm run medir -- [semillas por caso] [filtro de ejército] [carpeta donde está el paquete ya compilado]
 //   npm run medir -- demo [semillas por clase] [tope de soldados] [filtro de clase]: las batallas de la demostración
+//   npm run medir -- ejemplos [semillas] [filtro] [fuerza del segundo ejército]: las batallas de ejemplo
 // Con HUIDA=no, nadie puede escapar del tablero. Con CLIMA=rain, mud, wind, fog o storm, ese clima en vez de despejado.
 import { availableParallelism, tmpdir } from 'node:os'
 import { mkdtempSync, writeFileSync } from 'node:fs'
@@ -9,17 +10,18 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads'
 
 if (!isMainThread) {
-  const { play, playShow } = await import(workerData)
-  parentPort.on('message', j => parentPort.postMessage(typeof j[0] === 'number' ? playShow(...j) : play(...j)))
+  const { play, playShow, playExample } = await import(workerData)
+  parentPort.on('message', j => parentPort.postMessage(j[0] === 'ejemplo' ? playExample(...j.slice(1)) : typeof j[0] === 'number' ? playShow(...j) : play(...j)))
 } else {
-  const demo = process.argv[2] === 'demo', seeds = +(process.argv[demo ? 3 : 2] ?? (demo ? 40 : 8)), only = process.argv[3] ?? '', ready = demo ? undefined : process.argv[4], out = ready ?? mkdtempSync(join(tmpdir(), 'medir-'))
+  const demo = process.argv[2] === 'demo', examples = process.argv[2] === 'ejemplos', seeds = +(process.argv[demo || examples ? 3 : 2] ?? (demo ? 40 : examples ? 12 : 8)), only = process.argv[3] ?? '', ready = demo || examples ? undefined : process.argv[4], out = ready ?? mkdtempSync(join(tmpdir(), 'medir-'))
   if (!ready) {
     const { build } = await import('vite')
     await build({ root: fileURLToPath(new URL('..', import.meta.url)), configFile: false, logLevel: 'error', publicDir: false, build: { ssr: 'tools/partidas.ts', outDir: out, emptyOutDir: false, rollupOptions: { output: { entryFileNames: 'partidas.mjs' } } } })
   }
-  const url = pathToFileURL(join(out, 'partidas.mjs')).href, { ARMIES, LANDS, SHOWS } = await import(url)
+  const url = pathToFileURL(join(out, 'partidas.mjs')).href, { ARMIES, LANDS, SHOWS, EXAMPLES } = await import(url)
   const jobs = [], sizes = process.env.TABLERO ? [+process.env.TABLERO] : [1, 1.5, 2]
-  if (demo) SHOWS.forEach((name, k) => { if (new RegExp(process.argv[5] ?? '').test(name)) for (let s = 1; s <= seeds; s++) jobs.push([k, +(process.argv[4] ?? 1100), s]) })
+  if (examples) EXAMPLES.forEach((name, k) => { if (new RegExp(process.argv[4] ?? '').test(name)) for (let s = 1; s <= seeds; s++) jobs.push(['ejemplo', k, s, +(process.argv[5] ?? 1)]) })
+  else if (demo) SHOWS.forEach((name, k) => { if (new RegExp(process.argv[5] ?? '').test(name)) for (let s = 1; s <= seeds; s++) jobs.push([k, +(process.argv[4] ?? 1100), s]) })
   else for (const a of Object.keys(ARMIES)) if (new RegExp(only).test(a)) for (const l of Object.keys(LANDS)) for (const k of sizes) for (let s = 1; s <= seeds; s++) jobs.push([a, l, k, s])
   const games = [], total = jobs.length, t0 = performance.now()
   await Promise.all(Array.from({ length: Math.max(1, availableParallelism() - 3) }, () => new Promise((done, fail) => {
@@ -29,7 +31,7 @@ if (!isMainThread) {
     next()
   })))
   const stuck = games.filter(g => g.winner < 0)
-  if (stuck.length && !demo) console.log('SIN ACABAR', stuck.map(g => [g.army, g.land, g.scale, g.seed].join(', ')).join('; '))
+  if (stuck.length && !demo && !examples) console.log('SIN ACABAR', stuck.map(g => [g.army, g.land, g.scale, g.seed].join(', ')).join('; '))
   writeFileSync(join(out, 'partidas.json'), JSON.stringify(games))
   console.log(`${total} partidas en ${((performance.now() - t0) / 1000).toFixed(0)} s; detalle en ${out}`)
   const pct = v => `${(v * 100).toFixed(0)} %`.padStart(6), sum = (g, f) => g.reduce((s, x) => s + f(x), 0)
@@ -45,6 +47,10 @@ if (!isMainThread) {
       row.push(`arcos entre los que quedan ${pct(sum(both, share) / both.length)}; mayoría ${pct(sum(both, x => +(share(x) > 0.5)) / both.length)}; ≥90 % ${pct(sum(both, x => +(share(x) >= 0.9)) / both.length)}; solo arcos ${pct(sum(both, x => +(share(x) === 1)) / both.length)}`)
     }
     console.log(row.join('  '))
+  }
+  for (const k of EXAMPLES) {
+    const g = games.filter(x => x.example === k)
+    if (g.length) console.log(`${k.padEnd(40)} gana A ${pct(sum(g, x => +(x.winner === 0)) / g.length)}  sin acabar ${sum(g, x => +(x.winner < 0))}  ${(sum(g, x => x.time) / g.length).toFixed(0).padStart(4)} s`)
   }
   if (demo) for (const k of SHOWS) {
     const g = games.filter(x => x.kind === k)

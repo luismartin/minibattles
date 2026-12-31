@@ -102,10 +102,11 @@ export function drawBeasts(sim: Sim, a: number, T: Terrain, colors: THREE.Color[
   }
   sim.beasts.forEach((b: Beast, i) => {
     if (b.rider >= 0 && sim.state[b.rider] === St.Gone) return // escapó con su jinete
+    if (b.gone) return // salió desbocado del tablero
     const S = SHAPES[b.kind.id as 'horse' | 'elephant'], L = S.legs
     const x = b.px + (b.x - b.px) * a, z = b.pz + (b.z - b.pz) * a, roll = b.proll + (b.roll - b.proll) * a
     const sy = Math.sin(b.heading), cy = Math.cos(b.heading), reach = L.z
-    const slope = T.flat ? 0 : Math.atan((T.height(x + sy * reach, z + cy * reach) - T.height(x - sy * reach, z - cy * reach)) / (2 * reach))
+    const slope = T.flat ? 0 : Math.atan((T.height(x + sy * reach, z + cy * reach) - T.height(x - sy * reach, z - cy * reach)) / (2 * reach)) + (b.bolt && !b.dead ? Math.sin(b.gait * 0.9) * 0.2 : 0) // desbocado, corcovea
     const cp = Math.cos(slope), sp = Math.sin(slope), cr = Math.cos(roll), sr = Math.sin(roll)
     F[0] = sy * cp; F[1] = sp; F[2] = cy * cp
     const ux = -sy * sp, uz = -cy * sp

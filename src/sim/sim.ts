@@ -55,6 +55,12 @@ export const BERTH = 0.7
 const HUNCH = 1.2
 /** Daño al caballo por cada m/s al ensartarse en una pica: a galope tendido, muere. */
 const PIKE = 42
+/** Encontronazo a la carga: desde qué parte del galope lanza por los aires a quien pilla, y la suerte que corre: probabilidad de morir en el acto, de quedar moribundo y de quedar malherido. Los demás solo caen. */
+const CRASH = { speed: 0.6, dead: 0.2, dying: 0.18, maimed: 0.27 }
+/** Desbocarse: hasta dónde oye el fragor un caballo suelto, cuánto lo asusta cada uno que lucha cerca y cuánto como mucho, por segundo; y a cuántos radios de una explosión se espanta. */
+const BOLT = { ear: 10, each: 0.02, most: 0.6, bang: 3 }
+/** Qué parte de lo que abulta su animal ofrece de blanco el jinete a flechas y balas: va encima, pero no es tan ancho. */
+const RIDER = 0.6
 /** Parte del desgaste que deja pasar un escudo en un duelo. */
 const SHIELD = 0.4
 /** A qué distancia esperan los que no caben en un combate. */
@@ -91,7 +97,7 @@ const SHOCK = 2.2
 const RECOVER = 3.5
 const CROUCH = { slow: 0.6, low: 0.6 }
 /** En el muro: cuánto más paran los escudos solapados, cuánto aguantan el choque de un caballo y qué parte del desgaste de un duelo dejan pasar. Quien se retira cediendo terreno se desgasta menos. */
-const WALL = { block: 1.5, horse: 0.55, press: 0.6 }
+const WALL = { block: 1.5, horse: 0.75, press: 0.6 }
 const YIELD = 0.75
 /** Lado de cada zona en que se compara dónde sobra gente y dónde falta, y hasta dónde se acude a ayudar. */
 const ZONE = 8
@@ -284,7 +290,7 @@ export class Sim {
           this.seat[i] = m.seat; this.bulk[i] = m.radius - 0.4
           const b: Beast = {
             kind: m, team: q.team, rider: i, x: p.x, y: ground, z: p.z, px: p.x, py: ground, pz: p.z, vx: 0, vy: 0, vz: 0, heading: 0, aim: 0,
-            hp: m.hp, dead: false, roll: 0, proll: 0, side: this.rnd() < 0.5 ? -1 : 1, gait: this.rnd() * 6, cool: 0, panic: 0, stall: 0, wheel: 0,
+            hp: m.hp, dead: false, roll: 0, proll: 0, side: this.rnd() < 0.5 ? -1 : 1, gait: this.rnd() * 6, cool: 0, panic: 0, bolt: false, gone: false, gx: 0, gz: 0, check: 0, left: 0, stall: 0, wheel: 0,
           }
           this.mount[i] = b
           this.beasts.push(b)
@@ -369,7 +375,7 @@ export class Sim {
     for (let k = 0; k < this.n; k++) { const i = (this.tick + Math.floor(this.tick / 10)) & 1 ? k : this.n - 1 - k; if (this.state[i] < St.Dead || this.air[i]) this.unit(i) }
     if (this.gunners.length) this.abandon()
     this.separate()
-    for (const b of this.beasts) this.beast(b)
+    this.beasts.forEach((b, k) => this.beast(b, k))
     for (let i = 0; i < this.n; i++) { this.tire(i); this.pose(i) }
     this.moveShots()
     if (this.blazes.length) this.burn()
@@ -1421,8 +1427,8 @@ export class Sim {
         const off = Math.abs(rx * uz - rz * ux)
         if (w.daunt && off < NEARMISS && Math.abs(along - s) <= CELL / 2 && this.team[j] !== this.team[i]) this.daunt(j, w.daunt)
         if (this.team[j] === this.team[i] && (!this.cfg.friendlyFire || along < 7)) return // tira entre los huecos de su fila
-        if (off > 0.38 + this.bulk[j] * 0.8) return
         const h = oy + slope * along - this.y[j]
+        if (off > 0.38 + this.bulk[j] * (h < 0 ? 0.8 : RIDER)) return
         if (h < -this.seat[j] || h > (this.state[j] === St.Dying ? 0.4 : 1.8 - CROUCH.low * this.crouch(j))) return
         end = along; hit = j; low = h < 0
       })
@@ -1490,7 +1496,11 @@ export class Sim {
     this.hp[i] -= damage * (0.5 + this.rnd())
     if (this.rnd() < lethal) this.drop(i, St.Dead)
     else if (this.hp[i] <= 0) this.drop(i, this.hp[i] < -45 || this.rnd() < 0.45 ? St.Dead : St.Dying)
-    else if (this.hp[i] < 40 && s !== St.Wounded && this.rnd() < 0.65) { this.state[i] = St.Wounded; this.timer[i] = 0.5 }
+    else if (this.hp[i] < 40 && s !== St.Wounded && this.rnd() < 0.65) {
+      // Malherido, un jinete se agarra a la silla y se retira a caballo.
+      if (b) { if (s === St.Fight) this.rout(i) }
+      else { this.state[i] = St.Wounded; this.timer[i] = 0.5 }
+    }
     if (s < St.Wounded && this.state[i] >= St.Wounded) this.grief[this.team[i]][this.zone(i)]++
     if (b && this.state[i] >= St.Wounded) this.unseat(i)
   }
@@ -1518,7 +1528,45 @@ export class Sim {
 
   // ---------------------------------------------------------------- monturas
 
-  private beast(b: Beast) {
+  /** El fragor que hay alrededor de un punto: cuantos luchan cerca, y el doble quienes se están dando de golpes. */
+  private din(x: number, z: number): number {
+    let k = 0
+    for (let i = 0; i < this.n; i++) if (this.state[i] === St.Fight && Math.abs(this.x[i] - x) < BOLT.ear && Math.hypot(this.x[i] - x, this.z[i] - z) < BOLT.ear) k += this.mate[i] >= 0 || this.lunge[i] > 0 ? 2 : 1
+    return k
+  }
+
+  /** Se desboca: corre, sin calmarse ya, hacia el borde del tablero que le queda más o menos delante. */
+  private stampede(b: Beast) {
+    b.bolt = true
+    this.outward(b, b.heading + this.rnd() - 0.5)
+  }
+
+  /** Por dónde saldrá: el punto del borde que hay en ese rumbo. */
+  private outward(b: Beast, a: number) {
+    const ux = Math.sin(a), uz = Math.cos(a), far = Math.min((HALF_X - b.x * Math.sign(ux)) / Math.max(1e-6, Math.abs(ux)), (HALF_Z - b.z * Math.sign(uz)) / Math.max(1e-6, Math.abs(uz)))
+    b.gx = b.x + ux * far; b.gz = b.z + uz * far
+    b.check = 3; b.left = far
+  }
+
+  /** Quien ve venir encima a un caballo desbocado le lanza un golpe para defenderse. En cuanto pasa de largo, lo deja ir. */
+  private fend(b: Beast) {
+    const fx = Math.sin(b.heading), fz = Math.cos(b.heading)
+    this.near(b.x, b.z, i => {
+      if (b.dead || this.state[i] !== St.Fight || this.timer[i] > 0 || this.air[i] || this.mate[i] >= 0) return
+      // Un tirador saca el cuchillo aunque esté recargando.
+      const w = this.blade(i), armed = w === WEAPONS[this.weapon[i]]
+      if (armed ? this.cool[i] > 0 : this.lunge[i] > 0 || this.rnd() > 0.15) return
+      const dx = this.x[i] - b.x, dz = this.z[i] - b.z, d = Math.hypot(dx, dz) || 0.01
+      if (d > w.range + b.kind.radius + this.bulk[i] || dx * fx + dz * fz < 0.3 * d) return
+      this.turn(i, Math.atan2(-dx, -dz))
+      this.lunge[i] = 1
+      if (armed) this.cool[i] = w.cooldown
+      if (this.rnd() < w.hit) this.hurtBeast(b, w.damage * w.antiMount * (0.5 + this.rnd()))
+    })
+  }
+
+  private beast(b: Beast, k: number) {
+    if (b.gone) return
     b.px = b.x; b.py = b.y; b.pz = b.z; b.proll = b.roll
     const T = this.terrain
     if (b.rider >= 0) {
@@ -1536,9 +1584,22 @@ export class Sim {
       return
     } else {
       // Suelto: corre sin rumbo hasta calmarse. El elefante, además, arrolla a quien pille.
-      const run = b.panic > 0 ? b.kind.charge * 0.85 : 0
+      const run = b.bolt ? b.kind.charge : b.panic > 0 ? b.kind.charge * 0.85 : 0
       b.panic -= DT
-      if (run) {
+      // Huyendo entre el fragor puede perder la cabeza, y más cuanto mayor sea.
+      if (run && !b.bolt && b.kind.id === 'horse' && (this.tick + k) % 10 === 0 && this.rnd() < Math.min(BOLT.most, this.din(b.x, b.z) * BOLT.each) * 10 * DT) this.stampede(b)
+      if (b.bolt) {
+        if ((b.check -= DT) <= 0) {
+          const left = Math.hypot(b.gx - b.x, b.gz - b.z)
+          if (left > b.left - 6) this.outward(b, this.rnd() * Math.PI * 2) // algo le corta el paso: prueba por otro lado
+          else { b.left = left; b.check = 3 }
+        }
+        b.aim = this.gap(b, Math.atan2(b.gx - b.x, b.gz - b.z))
+        const d = Math.atan2(Math.sin(b.aim - b.heading), Math.cos(b.aim - b.heading)), max = b.kind.turn * DT
+        b.heading += Math.max(-max, Math.min(max, d * 0.15))
+        if (this.tick % 3 === 0) this.fend(b)
+        if (Math.min(HALF_X - Math.abs(b.x), HALF_Z - Math.abs(b.z)) < b.kind.radius + 0.1) { b.gone = true; b.vx = b.vz = 0; return }
+      } else if (run) {
         if (this.rnd() < DT / 2) b.aim += this.rnd() * 1.2 - 0.6 // cambia de idea cada par de segundos
         if (this.room(b, b.aim, this.terrain.around(b.x, b.z)) < 4) {
           // Va hacia donde haya más espacio, sin girarse más de lo necesario.
@@ -1563,7 +1624,15 @@ export class Sim {
     b.gait += v * DT
     if (b.kind.id === 'elephant') this.fellTrees(b)
     b.cool -= DT
-    if (v >= b.kind.trampleSpeed && b.cool <= 0 && (b.rider >= 0 || b.kind.id === 'elephant')) this.trample(b, v)
+    if (!b.dead && v >= b.kind.trampleSpeed && b.cool <= 0 && (b.rider >= 0 || b.bolt || b.kind.id === 'elephant')) this.trample(b, v)
+  }
+
+  /** El rumbo despejado de obstáculos más próximo a `a`: el borde del tablero no lo detiene. */
+  private gap(b: Beast, a: number): number {
+    const close = this.terrain.around(b.x, b.z), r = Math.min(1.2, b.kind.radius) + 0.2
+    const free = (h: number) => close.every(p => p.down || !cross(p, b.x, b.z, Math.sin(h), Math.cos(h), r) || tIn > 9)
+    for (let k = 0; k <= 8; k++) for (const s of b.side > 0 ? [1, -1] : [-1, 1]) if (free(a + (s * k * Math.PI) / 8)) return a + (s * k * Math.PI) / 8
+    return a
   }
 
   /** Metros libres que tiene un animal suelto en ese rumbo, hasta 14. */
@@ -1595,24 +1664,24 @@ export class Sim {
     const big = b.kind.id === 'elephant', fx = Math.sin(b.heading), fz = Math.cos(b.heading), hits: number[] = []
     this.near(b.x, b.z, j => {
       if (j === b.rider || this.state[j] >= St.Dead || this.air[j]) return
-      // Con jinete solo arrolla enemigos; desbocado, a cualquiera.
-      if (this.team[j] === b.team && (b.rider >= 0 || !this.cfg.friendlyFire)) return
+      // Con jinete solo arrolla enemigos; desbocado ya no es de ningún bando y arrolla a cualquiera.
+      if (this.team[j] === b.team && !b.bolt && (b.rider >= 0 || !this.cfg.friendlyFire)) return
       if (!big && (this.mount[j] || this.state[j] === St.Dying || (this.state[j] !== St.Flee && this.timer[j] > 0))) return
       const dx = this.x[j] - b.x, dz = this.z[j] - b.z, d = Math.hypot(dx, dz)
       if (d < b.kind.radius + 0.6 + this.bulk[j] && dx * fx + dz * fz > d * 0.2) hits.push(j)
     })
-    for (const j of hits.slice(0, big ? 4 : 1)) {
+    for (const j of hits.slice(0, big ? 4 : b.bolt ? 3 : 1)) {
       const facing = -Math.sin(this.heading[j]) * fx - Math.cos(this.heading[j]) * fz, square = this.tactics.post[j] === Tactic.Square
-      if (!big && WEAPONS[this.weapon[j]].antiMount > 1 && this.state[j] === St.Fight && facing > (square ? 0 : 0.3) && this.rnd() < (square ? 1 : 0.9)) {
+      if (!big && WEAPONS[this.weapon[j]].antiMount > 1 && this.state[j] === St.Fight && facing > (square ? 0 : 0.3)) {
         // Se ensarta en una pica bien plantada.
         this.lunge[j] = 1
-        this.vx[b.rider] *= 0.25; this.vz[b.rider] *= 0.25
+        this.slow(b, 0.25)
         b.cool = 0.5
         this.hurtBeast(b, v * PIKE)
         return
       }
       // Bien plantado tras el escudo, un infante puede aguantar el encontronazo.
-      if (!big && this.blocks(j, this.tactics.post[j] === Tactic.Wall ? WALL.horse / WALL.block : 0.35, fx, fz)) { this.vx[b.rider] *= 0.8; this.vz[b.rider] *= 0.8; this.lunge[j] = 1; continue }
+      if (!big && this.blocks(j, this.tactics.post[j] === Tactic.Wall ? WALL.horse / WALL.block : 0.35, fx, fz)) { this.slow(b, this.tactics.post[j] === Tactic.Wall ? 0.4 : 0.7); this.lunge[j] = 1; if (b.bolt) continue; b.cool = 0.5; return }
       const side = this.state[j] === St.Fight && !this.mount[j] ? this.angle(j, fx, fz) : 0
       this.scare(j, ANGLE.fear[side])
       this.hurt(j, b.kind.trample * ANGLE.harm[side] * (big ? 1 : v / b.kind.charge), big ? 0.15 : 0.06, fx, fz, undefined, 0.5)
@@ -1623,10 +1692,30 @@ export class Sim {
         this.spin[j] = (this.rnd() - 0.5) * 10
       } else {
         if (this.state[j] === St.Fight) this.timer[j] = 1.4 + this.rnd() * 1.2 // derribado
-        this.vx[b.rider] *= 0.9; this.vz[b.rider] *= 0.9
+        if (v > b.kind.charge * CRASH.speed && !this.mount[j]) this.crash(j, fx, fz, v, b.rider >= 0)
+        this.slow(b, b.bolt ? 0.97 : 0.9)
       }
     }
     if (hits.length) b.cool = big ? 0.3 : 0.1
+  }
+
+  private slow(b: Beast, k: number) {
+    if (b.rider < 0) { b.vx *= k; b.vz *= k } else { this.vx[b.rider] *= k; this.vz[b.rider] *= k }
+  }
+
+  /** Lo embiste un caballo al galope: sale despedido. A la carga (`hard`), algunos mueren en el acto y otros quedan moribundos o malheridos. */
+  private crash(i: number, fx: number, fz: number, v: number, hard: boolean) {
+    if (hard && this.state[i] < St.Wounded) {
+      // La armadura amortigua.
+      const fate = this.rnd() / (1 - ARMOR[this.armor[i]].stop), { dead, dying, maimed } = CRASH
+      if (fate < dead + dying) this.drop(i, fate < dead ? St.Dead : St.Dying)
+      else if (fate < dead + dying + maimed) { this.hp[i] = Math.min(this.hp[i], 12 + this.rnd() * 25); this.state[i] = St.Wounded }
+      if (this.state[i] >= St.Wounded) this.grief[this.team[i]][this.zone(i)]++
+    }
+    const push = v * (0.35 + this.rnd() * 0.3), aside = (this.rnd() - 0.5) * 4
+    this.air[i] = 1; this.vy[i] = 2 + this.rnd() * 2.4
+    this.vx[i] = fx * push + fz * aside; this.vz[i] = fz * push - fx * aside
+    this.spin[i] = (this.rnd() < 0.5 ? -1 : 1) * (3 + this.rnd() * 5)
   }
 
   private drop(i: number, s: St) {
@@ -1662,8 +1751,9 @@ export class Sim {
       this.air[i] = 1
     }
     for (const b of this.beasts) {
-      if (b.rider >= 0) continue
+      if (b.rider >= 0 || b.gone) continue
       const dx = b.x - x, dz = b.z - z, d = Math.hypot(dx, dz)
+      if (!b.dead && !b.bolt && b.panic > 0 && b.kind.id === 'horse' && d < w.radius * BOLT.bang && this.rnd() < 0.5) this.stampede(b)
       if (d > w.radius || (!b.dead && b.team === team && !this.cfg.friendlyFire)) continue
       const f = 1 - d / w.radius
       this.hurtBeast(b, w.damage * f)
@@ -1880,7 +1970,7 @@ export class Sim {
             if (this.team[j] === this.steam[k] && (!this.cfg.friendlyFire || this.sage[k] < 0.35)) return
             const top = this.state[j] === St.Dying ? 0.4 : 1.85 - CROUCH.low * this.crouch(j)
             if (y < this.y[j] - this.seat[j] || y > this.y[j] + top) return
-            const d = Math.hypot(this.x[j] - x, this.z[j] - z) - this.bulk[j]
+            const d = Math.hypot(this.x[j] - x, this.z[j] - z) - this.bulk[j] * (y < this.y[j] ? 1 : RIDER)
             if (d < best) { best = d; hit = j }
           })
         }
