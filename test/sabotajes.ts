@@ -170,6 +170,7 @@ const LIST: [rule: string, what: string, file: string, find: string, into: strin
   ['R94', 'se visten todos sin armadura', OUTFIT, 'export function dress(weapon: string, k: number, armor = 0): Outfit {', 'export function dress(weapon: string, k: number, armor = 0): Outfit {\n  armor = 0'],
   ['R89', 'las balas que no dan no agachan', SIM, 'if (w.daunt && off < NEARMISS', 'if (w.daunt && off < 0'],
   ['R89', 'las balas agachan a todo el que está cerca de la línea, por lejos que pasen', SIM, 'const NEARMISS = 1.8', 'const NEARMISS = 8'],
+  ['R89', 'las balas agachan también a los suyos', SIM, '<= CELL / 2 && this.team[j] !== this.team[i]) this.daunt', '<= CELL / 2) this.daunt'],
   ['R89', 'las explosiones solo agachan a quien hieren', SIM, 'const SHOCK = 2.2', 'const SHOCK = 1'],
   ['R89', 'las balas de cañón no agachan', SIM, 'this.daunt(j, w.daunt * v * h / NEARMISS)', 'this.daunt(j, 0)'],
   ['R89', 'agachado se corre igual', SIM, 'slow: 0.6', 'slow: 0'],

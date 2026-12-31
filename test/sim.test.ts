@@ -1208,10 +1208,11 @@ describe('fuego de supresión', () => {
     ;(s as unknown as Inner).shoot(0, 2, aim, 45) // dispara al de detrás, y pasa rozando al primero
     expect(s.pinned[1]).toBeCloseTo(aim.daunt); expect(s.hp[1]).toBe(100)
     const far = range('metralleta', [3, 0]), v = far as unknown as Inner
-    v.shoot(0, 2, aim, 30)
+    far.x[2] = 45; (far as unknown as { buildGrid(): void }).buildGrid()
+    v.shoot(0, 2, aim, 45)
     expect(far.pinned[1]).toBe(0)
-    const own = range('metralleta', [1.2, 0]); own.team[1] = 0
-    ;(own as unknown as { buildGrid(): void }).buildGrid(); (own as unknown as Inner).shoot(0, 2, aim, 30)
+    const own = range('metralleta', [1.2, 0]); own.team[1] = 0; own.x[2] = 45
+    ;(own as unknown as { buildGrid(): void }).buildGrid(); (own as unknown as Inner).shoot(0, 2, aim, 45)
     expect(own.pinned[1]).toBe(0)
   })
   it('R89 una explosión agacha más allá de lo que hiere, y una bala de cañón, a los que pasa rozando', () => {

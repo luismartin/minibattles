@@ -85,7 +85,7 @@ export const KINDS: Kind[] = [
     armies: () => [[{ weapon: 'arco', share: 4, mount: 'horse' }, { weapon: 'espada', share: 2, mount: 'horse', wings: true }], [{ weapon: 'espada', share: 5, shield: true }, { weapon: 'arco', share: 2 }]],
   },
   {
-    name: 'Elefantes de guerra', size: [200, 650], lands: [...OPEN, 'Bosque'], plans: ['frente'], gap: [18, 26], edge: 0.48,
+    name: 'Elefantes de guerra', size: [200, 650], lands: [...OPEN, 'Bosque'], plans: ['frente'], gap: [18, 26], edge: 0.47,
     armies: r => [[{ weapon: pick(r, ['arco', 'lanza']), share: 4, mount: 'elephant' }, { weapon: 'espada', share: 3 }], [{ weapon: 'lanza', share: 2 }, { weapon: 'pica', share: 3 }, { weapon: 'espada', share: 2, mount: 'horse', wings: true }]],
   },
   {
