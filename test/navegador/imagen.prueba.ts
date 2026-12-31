@@ -1,0 +1,197 @@
+/** Lo que se dibuja, en un Chrome de verdad: escenas posadas, que no cambian aunque cambie el equilibrio del juego. */
+import type { Page } from '@playwright/test'
+import { detail, expect, look, open, pose, test, type Picture, type Troop } from './juego'
+import { matches } from './comparar'
+
+/** Celdas de la imagen que cambian de forma apreciable entre dos capturas. */
+const changed = (a: Picture, b: Picture) => { let n = 0; for (let i = 0; i < a.data.length; i += 3) if (Math.max(...[0, 1, 2].map(k => Math.abs(a.data[i + k] - b.data[i + k]))) > 25) n++; return n }
+
+test('R01 el tablero es blanco, tiene grosor y flota en negro', async ({ page }) => {
+  await open(page, { still: true })
+  await page.selectOption('#land', 'Llanura')
+  const p = await look(page), at = (x: number, y: number) => p.data.slice((Math.round(y * p.h) * p.w + Math.round(x * p.w)) * 3, (Math.round(y * p.h) * p.w + Math.round(x * p.w)) * 3 + 3)
+  for (const [x, y] of [[0.02, 0.02], [0.98, 0.02], [0.02, 0.97], [0.98, 0.97]]) expect(at(x, y)).toEqual([0, 0, 0])
+  expect(Math.min(...at(0.5, 0.5))).toBeGreaterThan(235)
+  // De arriba abajo por el centro: vacío, tablero blanco, canto gris y vacío.
+  const column = Array.from({ length: p.h }, (_, r) => p.data[(r * p.w + (p.w >> 1)) * 3]), grey = column.filter(v => v > 90 && v < 215).length
+  expect(column.filter(v => v > 235).length).toBeGreaterThan(p.h * 0.3)
+  expect(grey, 'canto').toBeGreaterThan(2)
+})
+
+test('R13 R66 en pantalla cada bando es del color elegido, de cerca y de lejos', async ({ page }) => {
+  await open(page, { still: true })
+  await page.locator('input[type=color]').nth(0).fill('#00c000')
+  await page.locator('input[type=color]').nth(1).fill('#e000e0')
+  const men: Troop[] = [{ team: 0, weapon: 'punos', count: 8, x: -6, z: 0 }, { team: 1, weapon: 'punos', count: 8, x: 6, z: 0 }]
+  for (const zoom of [6, 1]) {
+    await pose(page, 'Llanura', men, { zoom })
+    const p = await look(page, 400), half = { green: [0, 0], pink: [0, 0], other: 0 }
+    for (let i = 0; i < p.data.length; i += 3) {
+      const [r, g, b] = p.data.slice(i, i + 3), side = (i / 3) % p.w < p.w / 2 ? 0 : 1
+      if (Math.max(r, g, b) - Math.min(r, g, b) < 60) continue
+      if (g > r + 40 && g > b + 40) half.green[side]++
+      else if (r > g + 40 && b > g + 40) half.pink[side]++
+      else half.other++
+    }
+    const least = zoom > 1 ? 200 : 8
+    expect(half.green[0], `verdes, zoom ${zoom}`).toBeGreaterThan(least); expect(half.green[1]).toBe(0)
+    expect(half.pink[1], `rosas, zoom ${zoom}`).toBeGreaterThan(least); expect(half.pink[0]).toBe(0)
+    expect(half.other).toBe(0)
+  }
+})
+
+/** Cada cosa que pasa en la simulación tiene que verse: se compara la imagen con ella y sin ella. `least`: zonas que tienen que cambiar, algo más de la mitad de las que cambian hoy. */
+const SEEN: [rule: string, what: string, least: number, add: () => void][] = [
+  ['R18', 'una flecha en el aire', 14, () => { const { sim } = window.mb; sim.shots = 1; sim.sx[0] = 0; sim.sy[0] = 4; sim.sz[0] = 0; sim.svx[0] = 14; sim.svy[0] = 6; sim.sweapon[0] = 5 }],
+  ['R18', 'una flecha clavada', 10, () => { window.mb.sim.stuck.push({ x: 0, y: 0, z: 0, vx: 9, vy: -9, vz: 0, weapon: 5 }) }],
+  ['R24', 'una explosión', 800, () => { window.mb.sim.blasts.push({ x: 0, y: 0, z: 0, r: 5 }); window.mb.view.render(window.mb.sim, 1, 0.12) }],
+  ['R19', 'la traza de una bala', 60, () => { window.mb.sim.tracers.push({ x: -4, y: 1.4, z: 0, tx: 4, ty: 1.4, tz: 0 }) }],
+  ['R58', 'el fuego en el suelo', 200, () => { window.mb.sim.blazes.push({ x: 0, y: 0, z: 0, r: 2.5, prop: null, left: 5, life: 9, hp: 0, team: 0 }) }],
+  ['R60', 'una pieza abandonada', 230, () => { window.mb.sim.relics.push({ weapon: 12, x: 0, z: 0, yaw: 1 }) }],
+  ['R15', 'el contorno del rectángulo que se dibuja', 160, () => { window.mb.view.setOutline({ x0: -4, z0: -4, x1: 4, z1: 4 }) }],
+  ['R07', 'el trazo del camino que se dibuja', 50, () => { window.mb.view.setTrace([{ x: -5, z: 0 }, { x: 5, z: 0 }]) }],
+]
+for (const [rule, what, least, add] of SEEN) test(`${rule} se ve ${what}`, async ({ page }) => {
+  await open(page, { still: true })
+  await pose(page, 'Llanura', [{ team: 0, weapon: 'punos', count: 1, x: -50, z: -40 }, { team: 1, weapon: 'punos', count: 1, x: 50, z: 40 }], { zoom: 7 })
+  const without = await look(page, 220)
+  expect(changed(without, await look(page, 220)), 'sin tocar nada no cambia').toBe(0)
+  await page.evaluate(add)
+  expect(changed(without, await look(page, 220))).toBeGreaterThanOrEqual(least)
+})
+
+test.describe('capturas', () => {
+  const put = (page: Page, fn: (s: Window['mb']['sim'], T: Window['mb']['sim']['terrain']) => void) => page.evaluate(`(${fn})(window.mb.sim, window.mb.sim.terrain)`)
+
+  test('R03 R06 R07 R10 una aldea con sus calles y tejados', async ({ page }, info) => {
+    await open(page, { still: true })
+    await pose(page, 'Aldea', [{ team: 0, weapon: 'espada', count: 40, x: -30, z: 0, wide: 20 }, { team: 1, weapon: 'espada', count: 40, x: 30, z: 0, wide: 20 }], { zoom: 1.5 })
+    await matches(page, info, 'aldea')
+  })
+
+  test('R05 R58 edificios rotos, en ruinas y ardiendo, y árboles caídos y quemados', async ({ page }, info) => {
+    await open(page, { still: true })
+    await pose(page, 'Aldea', [{ team: 0, weapon: 'punos', count: 1, x: -55, z: 40 }, { team: 1, weapon: 'punos', count: 1, x: 55, z: 40 }], { zoom: 1.5 })
+    await put(page, (s, T) => {
+      const houses = T.props.filter(p => p.kind === 'house'), trees = T.props.filter(p => p.kind === 'tree')
+      houses.forEach((p, k) => { if (k % 4 === 0) T.damage(p, p.hp * 0.6, 0); if (k % 4 === 1) T.damage(p, Infinity, 0); if (k % 4 === 2) s.ignite(p, 0) })
+      trees.forEach((p, k) => { if (k % 3 === 0) T.damage(p, Infinity, k); if (k % 3 === 1) s.ignite(p, 0) })
+      for (const b of s.blazes) { b.left = b.life * 0.5; b.prop!.charred = true }
+      ;(window.mb.view as unknown as { land: { sync(): void } }).land.sync()
+    })
+    await matches(page, info, 'destrozos')
+  })
+
+  test('R66 R47 R20 R21 los gestos de los soldados, de cerca', async ({ page }, info) => {
+    await open(page, { still: true })
+    const rows = ['espada', 'espada', 'pica', 'arco', 'rifle', 'lanza', 'bazooka', 'granada', 'garrote']
+    await pose(page, 'Llanura', rows.flatMap((weapon, k): Troop[] => [
+      { team: 0, weapon, count: 7, x: -1.2, z: 0, shield: k === 1 }, { team: 1, weapon, count: 7, x: 1.2, z: 0, shield: k === 1 },
+    ]), { zoom: 6 })
+    await put(page, s => {
+      s.time = 3.1
+      for (let i = 0; i < s.n; i++) {
+        const row = Math.floor(i / 14), k = i % 7, team = s.team[i], foe = team ? i - 7 : i + 7
+        s.x[i] = s.px[i] = (row - 4) * 3.6 + (team ? 0.8 : -0.8); s.z[i] = s.pz[i] = (k - 3) * 2.6
+        s.y[i] = s.py[i] = 0; s.heading[i] = team ? -Math.PI / 2 : Math.PI / 2; s.target[i] = foe; s.cool[i] = k ? 9 : 0
+        if (k === 1) s.vx[i] = team ? -3 : 3 // andando
+        if (k === 2) { s.mate[i] = foe; s.bout[i] = team; s.lunge[i] = team ? 0 : 1 } // batiéndose
+        if (k === 3) { s.state[i] = 2; s.tilt[i] = s.ptilt[i] = 0.5 } // herido
+        if (k === 4) { s.state[i] = 1; s.vx[i] = team ? 4 : -4; s.heading[i] *= -1 } // huyendo
+        if (k === 5) { s.state[i] = team ? 3 : 4; s.tilt[i] = s.ptilt[i] = Math.PI / 2 } // moribundo y muerto
+        if (k === 6) { s.air[i] = 1; s.y[i] = s.py[i] = 1; s.tilt[i] = s.ptilt[i] = 0.9 } // por los aires
+      }
+    })
+    await matches(page, info, 'gestos')
+  })
+
+  test('R67 los mismos soldados con el detalle sencillo son barras', async ({ page }, info) => {
+    await open(page, { still: true })
+    await detail(page, 'sencillo')
+    await pose(page, 'Llanura', [
+      { team: 0, weapon: 'espada', count: 8, x: -4, z: 0, shield: true }, { team: 1, weapon: 'pica', count: 8, x: 0, z: 0 },
+      { team: 0, weapon: 'arco', count: 4, x: 5, z: 0, mount: 'horse' },
+    ], { zoom: 7 })
+    await matches(page, info, 'sencillo')
+  })
+
+  test('R68 la ropa de cada época, de frente', async ({ page }, info) => {
+    await open(page, { still: true })
+    await detail(page, 'vestidos')
+    const eras = [['punos', 'garrote'], ['espada', 'pica', 'lanza', 'arco'], ['canon-bala'], ['rifle', 'canon-granada'], ['metralleta', 'bazooka', 'granada']]
+    // Cuatro de cada arma, para que se vea la variedad.
+    await pose(page, 'Llanura', eras.flat().flatMap((weapon, k): Troop[] => [{ team: (k % 2) as 0 | 1, weapon, count: 4, x: 0, z: 0 }]), { zoom: 7.5 })
+    await put(page, s => {
+      window.mb.view.yaw = -0.15; window.mb.view.pitch = 0.5
+      const seen: Record<string, number> = {}, order: number[] = []
+      for (let i = 0; i < s.n; i++) {
+        const w = s.weapon[i]
+        if (!order.includes(w)) order.push(w)
+        order.sort((a, b) => a - b)
+        const k = (seen[w] = (seen[w] ?? -1) + 1)
+        s.z[i] = s.pz[i] = k * 1.7; s.vx[i] = s.vz[i] = 0; s.heading[i] = -0.25; s.cool[i] = 9
+      }
+      for (let i = 0; i < s.n; i++) s.x[i] = s.px[i] = (order.indexOf(s.weapon[i]) - (order.length - 1) / 2) * 1.5
+      window.mb.view.look.set(0, 0, 1.5); s.time = 1
+    })
+    await matches(page, info, 'ropa')
+  })
+
+  test('R69 la cara de cada uno según lo que le pasa', async ({ page }, info) => {
+    await open(page, { still: true })
+    await detail(page, 'vestidos')
+    await pose(page, 'Llanura', [{ team: 0, weapon: 'garrote', count: 1, x: 0, z: 0 }, { team: 1, weapon: 'garrote', count: 8, x: 0, z: 0 }, { team: 1, weapon: 'rifle', count: 1, x: 0, z: 0 }], { zoom: 14 })
+    await put(page, s => {
+      window.mb.view.yaw = -0.2; window.mb.view.pitch = 0.5; window.mb.view.look.set(0, 0.4, 1)
+      window.mb.view.zoom = 30 // más cerca de lo que deja el juego: las caras son pequeñas
+      s.time = 0.5
+      for (let i = 0; i < s.n; i++) { s.x[i] = s.px[i] = (i % 5 - 2) * 1.1; s.z[i] = s.pz[i] = i > 4 ? 2.6 : 0; s.heading[i] = -0.2; s.cool[i] = 9; s.target[i] = -1 }
+      s.winner = 0 // el 0, alegre; el 1, tranquilo
+      s.mate[2] = 1; s.mate[3] = 1; s.lunge[3] = 0.6 // ira, y ira al golpear
+      s.vz[5] = 4 // adrenalina
+      s.state[4] = 1; s.state[6] = 2; s.state[7] = 3; s.state[8] = 4 // miedo, dolor, agonía y muerte
+      s.tilt[7] = s.ptilt[7] = s.tilt[8] = s.ptilt[8] = -Math.PI / 2
+      s.target[9] = 0 // apunta
+    })
+    await matches(page, info, 'caras')
+  })
+
+  test('R29 jinetes y elefantes, vivos y caídos', async ({ page }, info) => {
+    await open(page, { still: true })
+    await pose(page, 'Llanura', [
+      { team: 0, weapon: 'espada', count: 6, x: -9, z: 0, mount: 'horse' }, { team: 1, weapon: 'pica', count: 6, x: 9, z: 0, mount: 'horse', shield: true },
+      { team: 0, weapon: 'arco', count: 3, x: -2, z: 0, mount: 'elephant' }, { team: 1, weapon: 'lanza', count: 3, x: 2, z: 0, mount: 'elephant' },
+    ], { zoom: 5 })
+    await put(page, s => {
+      s.beasts.forEach((b, k) => {
+        const small = b.kind.id === 'horse', j = small ? k % 6 : (k - 12) % 3, i = b.rider
+        b.x = b.px = (b.team ? 1 : -1) * (small ? 10 : 4); b.z = b.pz = small ? (j - 2.5) * 3 : (j - 1) * 6
+        b.heading = b.team ? -Math.PI / 2 : Math.PI / 2; b.gait = j * 0.7; b.vx = j % 2 ? 4 : 0
+        s.x[i] = s.px[i] = b.x; s.z[i] = s.pz[i] = b.z; s.heading[i] = b.heading; s.vx[i] = b.vx; s.cool[i] = 9
+        if (j === (small ? 5 : 2)) { b.dead = true; b.roll = b.proll = Math.PI / 2; b.rider = -1; s.mount[i] = null; s.seat[i] = 0; s.y[i] = s.py[i] = 0; s.x[i] = s.px[i] = b.x + 2.5 }
+      })
+    })
+    await matches(page, info, 'monturas')
+  })
+
+  test('R55 R57 cañones y catapultas, con sus proyectiles', async ({ page }, info) => {
+    await open(page, { still: true })
+    const guns = ['catapulta', 'catapulta-fuego', 'canon-bala', 'canon-granada', 'canon']
+    await pose(page, 'Llanura', guns.flatMap((weapon, k): Troop[] => [0, 1].map(team => ({ team: team as 0 | 1, weapon, count: 1, x: team ? 5 : -5, z: (k - 2) * 5.5 }))), { zoom: 5 })
+    await put(page, s => {
+      for (let i = 0; i < s.n; i++) {
+        s.heading[i] = s.team[i] ? 0.4 : -0.4; s.cool[i] = s.team[i] ? 0 : 9; s.lunge[i] = i % 4 ? 0 : 0.8
+        s.sx[i] = s.x[i] + (s.team[i] ? 5 : -5); s.sy[i] = 3; s.sz[i] = s.z[i]; s.svx[i] = 10; s.svy[i] = 5; s.svz[i] = 0; s.sweapon[i] = s.weapon[i]
+      }
+      s.shots = s.n
+    })
+    await matches(page, info, 'artilleria')
+  })
+
+  test('R39 R66 mil contra mil de lejos, en la montaña', async ({ page }, info) => {
+    await open(page, { still: true })
+    await page.selectOption('#preset', { label: 'Mil contra mil' })
+    await page.selectOption('#land', 'Montaña')
+    await matches(page, info, 'multitud')
+  })
+})

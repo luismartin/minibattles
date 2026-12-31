@@ -7,12 +7,16 @@
     "dev": "vite --host 127.0.0.1 --port 5188 --strictPort",
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
+    "test:navegador": "playwright test",
+    "capturas": "node tools/capturas.mjs",
+    "romper": "node tools/romper.mjs",
     "medir": "node tools/medir.mjs"
   },
   "dependencies": {
     "three": "^0.188.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.12",
     "@types/three": "^0.188.0",
     "happy-dom": "^21.0.4",

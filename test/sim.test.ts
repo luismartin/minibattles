@@ -50,6 +50,13 @@ describe('balística', () => {
     run(s, 5, () => { for (let k = 0; k < s.shots; k++) top = Math.max(top, s.sy[k]) })
     expect(top).toBeGreaterThan(5)
   })
+  for (const id of ['lanza', 'granada']) it(`R18 también ${id === 'lanza' ? 'las lanzas' : 'las granadas'} describen una curva alta`, () => {
+    const s = battle([id, 1], ['punos', 1])
+    s.x.set([-12, 12]); s.z.fill(0)
+    let top = 0
+    run(s, 12, () => { s.timer[1] = 1; for (let k = 0; k < s.shots; k++) top = Math.max(top, s.sy[k]) })
+    expect(top).toBeGreaterThan(4)
+  })
 })
 
 describe('combate', () => {
@@ -96,6 +103,14 @@ describe('combate', () => {
     expect(s.hp[1] < 100 || s.state[1] !== St.Fight).toBe(true)
   })
 
+  it('R27 también se defiende si los enemigos le cortan la huida en mitad del tablero', () => {
+    const s = battle(['espada', 1], ['punos', 2])
+    s.state[0] = St.Flee
+    s.x.set([0, 1.8, -2.2]); s.z.fill(0)
+    for (let t = 0; t < 0.5 && !s.cornered[0]; t += DT) { s.timer[1] = s.timer[2] = 1; s.step() }
+    expect(s.cornered[0]).toBe(1)
+  })
+
   it('quien huye con espacio libre no se para a luchar', () => {
     const s = battle(['espada', 1], ['punos', 1])
     s.state[0] = St.Flee
@@ -135,15 +150,34 @@ describe('explosiones', () => {
   })
 })
 
-describe('rendimiento', () => {
-  for (const w of ['espada', 'metralleta', 'arco']) it(`R39 1000 contra 1000 (${w})`, () => {
-    const s = battle([w, 1000], [w, 1000])
-    const ms: number[] = []
-    for (let t = 0; t < 40 && s.winner < 0; t += DT) { const a = performance.now(); s.step(); ms.push(performance.now() - a); s.tracers.length = 0 }
-    ms.sort((a, b) => a - b)
-    console.log(w, 'media', (ms.reduce((a, b) => a + b) / ms.length).toFixed(2), 'p99', ms[Math.floor(ms.length * 0.99)].toFixed(2), 'ms/paso')
-    expect(ms[Math.floor(ms.length * 0.95)]).toBeLessThan(33)
-  }, 20000) // lo que se exige es el tiempo por paso; esto solo evita el tope genérico de 5 s
+describe('daño amigo', () => {
+  /** Un tirador, un compañero en medio y un enemigo detrás, quietos y en línea. */
+  const lineUp = (weapon: string, friendlyFire: boolean, attack: (s: Sim, k: number) => void) => {
+    const s = battle([weapon, 2], ['punos', 1], { friendlyFire })
+    s.cool.fill(99)
+    for (let k = 0; k < 40; k++) {
+      s.x.set([-20, 0, 3]); s.z.fill(0); s.y.fill(0); s.vx.fill(0); s.vz.fill(0); s.air.fill(0); s.tilt.fill(0)
+      s.hp.forEach((h, i) => { if (s.state[i] === St.Fight) s.timer[i] = 1; else s.state[i] = St.Fight; s.hp[i] = Math.min(h, 100) })
+      s.step() // los coloca en la cuadrícula de búsqueda
+      attack(s, k)
+      for (let t = 0; t < 0.2; t += DT) s.step()
+      if (s.hp[2] < 100 && (!friendlyFire || s.hp[1] < 100)) break
+    }
+    return { friend: s.hp[1], foe: s.hp[2] }
+  }
+  const throwAt = (s: Sim) => { s.shots = 1; s.sx[0] = -4; s.sy[0] = 1; s.sz[0] = 0; s.svx[0] = 40; s.svy[0] = 0.8; s.svz[0] = 0; s.sage[0] = 1; (s as unknown as { slast: Int32Array }).slast[0] = -1; s.steam[0] = 0; s.sweapon[0] = s.weapon[0] }
+  const cases: [string, string, (s: Sim, k: number) => void][] = [
+    ['las balas', 'rifle', s => (s as unknown as { shoot(i: number, t: number, w: object, d: number): void }).shoot(0, 2, WEAPONS.find(w => w.id === 'rifle')!, 23)],
+    ['las flechas', 'arco', throwAt],
+    ['las balas de cañón', 'canon-bala', throwAt],
+    ['las llamas', 'catapulta-fuego', s => { s.blazes.splice(0, 9, { x: 1.5, y: 0, z: 0, r: 2.4, prop: null, left: 9, life: 9, hp: 0, team: 0 }) }],
+  ]
+  for (const [what, weapon, attack] of cases) it(`R25 ${what} hieren al compañero que pillan en medio solo con el daño amigo activado`, () => {
+    const off = lineUp(weapon, false, attack)
+    expect(off.friend, 'compañero, sin daño amigo').toBe(100)
+    expect(off.foe, 'enemigo, sin daño amigo').toBeLessThan(100)
+    expect(lineUp(weapon, true, attack).friend, 'compañero, con daño amigo').toBeLessThan(100)
+  })
 })
 
 describe('terreno', () => {
@@ -223,15 +257,6 @@ describe('terreno', () => {
       expect(s.winner, `semilla ${seed}`).not.toBe(-1)
     }
   })
-
-  for (const w of ['espada', 'metralleta', 'arco']) it(`R39 rendimiento 1000 contra 1000 en terreno abrupto (${w})`, () => {
-    const s = battle([w, 1000], [w, 1000], { terrain: new Terrain(rough) })
-    const ms: number[] = []
-    for (let t = 0; t < 40 && s.winner < 0; t += DT) { const a = performance.now(); s.step(); ms.push(performance.now() - a); s.tracers.length = 0 }
-    ms.sort((a, b) => a - b)
-    console.log('abrupto', w, 'media', (ms.reduce((a, b) => a + b) / ms.length).toFixed(2), 'p99', ms[Math.floor(ms.length * 0.99)].toFixed(2), 'ms/paso')
-    expect(ms[Math.floor(ms.length * 0.95)]).toBeLessThan(33)
-  }, 20000) // lo que se exige es el tiempo por paso; esto solo evita el tope genérico de 5 s
 })
 
 describe('destrucción', () => {
@@ -430,18 +455,6 @@ describe('monturas', () => {
       expect(s.winner, `semilla ${seed}`).not.toBe(-1)
     }
   })
-
-  it('R39 rendimiento: 600 jinetes y 60 elefantes contra 1500 infantes', () => {
-    const s = new Sim({
-      squads: [{ ...squad(0, 'espada', 600), mount: 'horse' }, { ...squad(0, 'arco', 60), mount: 'elephant' }, squad(1, 'pica', 700), squad(1, 'espada', 800)],
-      friendlyFire: true, fleeRatio: 2, seed: 7,
-    })
-    const ms: number[] = []
-    for (let t = 0; t < 40 && s.winner < 0; t += DT) { const a = performance.now(); s.step(); ms.push(performance.now() - a); s.tracers.length = 0 }
-    ms.sort((a, b) => a - b)
-    console.log('monturas media', (ms.reduce((a, b) => a + b) / ms.length).toFixed(2), 'p99', ms[Math.floor(ms.length * 0.99)].toFixed(2), 'ms/paso')
-    expect(ms[Math.floor(ms.length * 0.95)]).toBeLessThan(33)
-  })
 })
 
 describe('vista y táctica', () => {
@@ -493,6 +506,25 @@ describe('vista y táctica', () => {
     }
     expect(lurking).toBeGreaterThan(100)
     expect(surprises).toBeGreaterThan(5)
+  })
+
+  it('R35 el primer golpe desde un escondite no falla; de frente y a la vista, a veces sí', () => {
+    const blows = (ambush: number) => {
+      let hit = 0, surprises = 0
+      for (let seed = 1; seed <= 40; seed++) {
+        const s = battle(['espada', 1], ['espada', 1], { seed })
+        s.x[0] = 0; s.x[1] = 1.5; s.z.fill(0); s.heading[0] = Math.PI / 2; s.heading[1] = -Math.PI / 2
+        s.ambush[0] = ambush
+        ;(s as unknown as { strike(i: number, t: number, w: object, nx: number, nz: number): void }).strike(0, 1, WEAPONS.find(w => w.id === 'espada')!, 1, 0)
+        if (s.hp[1] < 100) hit++
+        surprises += s.surprises
+        expect(s.ambush[0]).toBe(0) // solo vale para el primero
+      }
+      return { hit, surprises }
+    }
+    expect(blows(1)).toEqual({ hit: 40, surprises: 40 })
+    const open = blows(0)
+    expect(open.surprises).toBe(0); expect(open.hit).toBeLessThan(35)
   })
 
   it('R36 quien huye se esconde si tiene dónde', () => {
@@ -858,6 +890,33 @@ describe('caballería e infantería', () => {
     expect(shock('espada', true)).toBeLessThan(open)
   })
 
+  /** Un jinete contra un infante, sin que nadie dé golpes: solo cuenta el encontronazo. */
+  const crash = (weapon: string, shield = false) => {
+    let hurt = 0, thrown = 0, stopped = 0, speared = 0
+    for (let seed = 1; seed <= 40; seed++) {
+      const s = new Sim({ squads: [{ ...squad(0, 'espada', 1), mount: 'horse' }, { ...squad(1, weapon, 1), shield }], friendlyFire: false, fleeRatio: 9, seed }), b = s.beasts[0]
+      s.x[0] = b.x = -14; s.z[0] = b.z = 0; s.x[1] = 4; s.z[1] = 0
+      const hp = b.hp
+      for (let t = 0; t < 6 && s.hp[1] === 100 && !s.lunge[1]; t += DT) { s.cool.fill(9); s.step() }
+      if (s.hp[1] < 100) hurt++
+      if (s.state[1] === St.Fight && s.timer[1] > 0) thrown++
+      if (s.lunge[1] && s.hp[1] === 100) stopped++
+      if (b.hp < hp) speared++
+    }
+    return { hurt, thrown, stopped, speared }
+  }
+  it('R50 el caballo, por sí solo, hiere y tira al suelo a quien arrolla', () => {
+    const c = crash('punos')
+    expect(c.hurt).toBeGreaterThan(30); expect(c.thrown).toBeGreaterThan(10)
+    expect(c.stopped).toBe(0); expect(c.speared).toBe(0)
+  })
+  it('R51 el caballo se ensarta en la pica bien plantada, y el escudo a veces aguanta el encontronazo', () => {
+    expect(crash('pica').speared).toBeGreaterThan(25)
+    const c = crash('punos', true)
+    expect(c.stopped).toBeGreaterThan(5); expect(c.stopped).toBeLessThan(25)
+    expect(c.speared).toBe(0)
+  })
+
   it('R51 el jinete gana casi siempre a un infante, y a muchos más; las picas lo frenan', () => {
     let won = 0
     for (let seed = 1; seed <= 40; seed++) {
@@ -934,6 +993,21 @@ describe('escondites', () => {
     for (let t = 0; t < 2; t += DT) { hold(x, z); left ||= !s.cover[0] }
     expect(left).toBe(true)
     expect(Math.hypot(s.x[0] - x, s.z[0] - z)).toBeGreaterThan(6)
+  })
+
+  it('R54 quien acechaba y es descubierto sin otro sitio donde meterse sale a luchar', () => {
+    const terrain = new Terrain({ seed: 6, relief: 0, trees: 0, rocks: 40, houses: 0 }), p = terrain.props.find(p => p.r > 1.6 && Math.abs(p.x) < 30 && Math.abs(p.z) < 25)!
+    const lurk = (foeX: number, foeZ: number) => {
+      const s = battle(['espada', 1], ['punos', 1], { terrain })
+      s.x[0] = s.denX[0] = p.x; s.z[0] = s.denZ[0] = p.z + p.r + 1
+      s.cover[0] = p; s.settled[0] = 1; Object.assign(s, { lurk: s.hp.slice().fill(99), shifts: s.team.slice().fill(4) })
+      for (let t = 0; t < 1.5; t += DT) { s.x[1] = foeX; s.z[1] = foeZ; s.step() }
+      return s
+    }
+    expect(lurk(p.x, p.z - p.r - 9).cover[0], 'la roca lo tapa: sigue al acecho').toBe(p)
+    const s = lurk(p.x + 10, p.z + p.r + 1)
+    expect(s.cover[0], 'a la vista').toBe(null)
+    expect(s.x[0]).toBeGreaterThan(p.x + 0.5); expect(s.state[0]).toBe(St.Fight)
   })
 })
 
@@ -1027,23 +1101,15 @@ describe('tablero ampliado al doble', () => {
     expect(Math.max(...formation({ x0: 90, z0: -90, x1: 120, z1: 90 }, 300).map(p => p.x))).toBeGreaterThan(110)
   })
 
-  for (const w of ['espada', 'rifle', 'canon']) it(`R12 R39 2000 contra 2000 en terreno abrupto, de punta a punta (${w})`, () => {
-    const t0 = performance.now()
+  it('R12 2000 contra 2000 en terreno abrupto: la batalla termina', () => {
     const terrain = new Terrain({ seed: 4, relief: 1, trees: 480, rocks: 160, houses: 48 })
-    const build = performance.now() - t0
-    const n = w === 'canon' ? 60 : 2000
     const s = new Sim({
-      squads: [{ id: 1, team: 0, weapon: w, count: n, rect: { x0: -118, z0: -85, x1: -85, z1: 85 } }, { id: 2, team: 1, weapon: w, count: n, rect: { x0: 85, z0: -85, x1: 118, z1: 85 } }],
+      squads: [{ id: 1, team: 0, weapon: 'rifle', count: 2000, rect: { x0: -118, z0: -85, x1: -85, z1: 85 } }, { id: 2, team: 1, weapon: 'rifle', count: 2000, rect: { x0: 85, z0: -85, x1: 118, z1: 85 } }],
       friendlyFire: true, fleeRatio: 2, seed: 3, terrain,
     })
-    const ms: number[] = []
-    let t = 0
-    for (; t < 600 && s.winner < 0; t += DT) { const a = performance.now(); s.step(); ms.push(performance.now() - a); s.tracers.length = 0 }
-    ms.sort((a, b) => a - b)
-    console.log('doble', w, 'terreno', build.toFixed(0), 'ms; media', (ms.reduce((a, b) => a + b) / ms.length).toFixed(2), 'p99', ms[Math.floor(ms.length * 0.99)].toFixed(2), 'ms/paso;', t.toFixed(0), 's de batalla')
+    run(s, 600, () => { s.tracers.length = 0 })
     expect(s.winner).not.toBe(-1)
-    expect(ms[Math.floor(ms.length * 0.95)]).toBeLessThan(33)
-  }, 60000)
+  })
 })
 
 describe('artillería y fuego', () => {
@@ -1152,6 +1218,17 @@ describe('artillería y fuego', () => {
     }
     expect(spread).toBeGreaterThan(0)
   })
+  it('R58 el fuego no salta a lo que está lejos', () => {
+    for (let seed = 1; seed <= 4; seed++) {
+      const terrain = new Terrain({ seed: 5, relief: 0, trees: 60, rocks: 0, houses: 8 }), s = battle(['punos', 1], ['punos', 1], { terrain, seed }), all = terrain.props
+      const gap = (p: (typeof all)[0], q: (typeof all)[0]) => Math.hypot(Math.max(0, Math.abs(q.x - p.x) - q.hw - p.hw), Math.max(0, Math.abs(q.z - p.z) - q.hd - p.hd))
+      const alone = all.find(p => all.every(q => q === p || gap(p, q) > 4))!
+      s.ignite(alone, 0)
+      for (let t = 0; t < 60; t += DT) { s.hp.fill(1e6); s.step() }
+      expect(alone.charred).toBe(true)
+      expect(all.filter(p => p !== alone && (p.charred || p.burning))).toEqual([])
+    }
+  })
 
   it('R59 el fuego quema a quien está dentro, y los demás lo rodean', () => {
     const s = battle(['punos', 1], ['punos', 1])
@@ -1193,15 +1270,4 @@ describe('artillería y fuego', () => {
     expect(Math.hypot(s.relics[0].x - x, s.relics[0].z - z)).toBeLessThan(0.3)
     expect(WEAPONS[s.weapon[0]].id).toBe('cuchillo')
   })
-
-  it('R39 R58 rendimiento: un bosque ardiendo con 1000 contra 1000', () => {
-    const terrain = new Terrain({ seed: 5, relief: 0.25, trees: 110, rocks: 6, houses: 10 })
-    const s = battle(['espada', 1000], ['espada', 1000], { terrain })
-    for (const p of terrain.props) guts(s).ignite(p, 0)
-    const ms: number[] = []
-    for (let t = 0; t < 12; t += DT) { const a = performance.now(); s.step(); ms.push(performance.now() - a) }
-    ms.sort((a, b) => a - b)
-    console.log('incendio p95', ms[Math.floor(ms.length * 0.95)].toFixed(2), 'ms/paso')
-    expect(ms[Math.floor(ms.length * 0.95)]).toBeLessThan(33)
-  }, 20000)
 })

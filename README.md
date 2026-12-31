@@ -34,6 +34,9 @@ npm run dev
 El juego queda en http://localhost:5188.
 
 - `npm test`: todas las reglas del juego, la interfaz y el rendimiento
+- `npm run test:navegador`: el juego en el Chrome instalado; maneja la página como lo haría una persona y compara lo que se dibuja con las capturas de `test/navegador/capturas/`
+- `npm run capturas`: rehace esas capturas cuando el dibujo cambia a propósito. Hay que mirarlas antes de darlas por buenas
+- `npm run romper`: estropea el juego a propósito, de una avería en una, y comprueba que alguna prueba se da cuenta. Tarda mucho; `npm run romper -- R05` prueba solo las de una regla
 - `npm run medir`: juega miles de batallas sin dibujo y resume quién gana y quién queda en pie; sirve para equilibrar
 - `npm run build`: versión para publicar, en `dist/`
 
@@ -43,7 +46,7 @@ Cada cambio que llega a `main` se compila y se publica solo en https://luismarti
 
 ## Reglas del juego
 
-Están en [REGLAS.md](REGLAS.md), cada una con sus pruebas. Una regla nueva se apunta ahí y se prueba con su código (por ejemplo, `R12`) en el título de la prueba; `test/reglas.test.ts` falla si falta alguna.
+Están en [REGLAS.md](REGLAS.md), cada una con sus pruebas. Una regla nueva se apunta ahí y se prueba con su código (por ejemplo, `R12`) en el título de la prueba. También se apunta en `test/sabotajes.ts` una manera de incumplirla, para saber que su prueba la vigila de verdad. `test/reglas.test.ts` falla si falta alguna de las dos cosas.
 
 ## Estructura
 
@@ -56,7 +59,9 @@ Están en [REGLAS.md](REGLAS.md), cada una con sus pruebas. Una regla nueva se a
   - `soldiers.ts`: las figuras y sus gestos, sacados de lo que pasa en la simulación.
   - `outfits.ts` y `faces.ts`: la ropa de cada época y las expresiones. Se ven todas juntas en http://localhost:5188/muestra.html, que no se publica.
 - `src/main.ts`: editor y bucle principal.
-- `test/`: pruebas de la simulación y de la interfaz.
-- `tools/`: el medidor de equilibrio y el muestrario de soldados.
+- `test/`: pruebas de la simulación, de la interfaz y del rendimiento.
+  - `navegador/`: pruebas en un Chrome de verdad, con sus capturas.
+  - `sabotajes.ts`: las averías que provoca `npm run romper`.
+- `tools/`: el medidor de equilibrio, el muestrario de soldados y las órdenes `capturas` y `romper`.
 
 La simulación avanza a paso fijo de 1/30 s y el dibujo interpola entre pasos. 1 unidad = 1 metro. Los alcances están comprimidos para caber en el tablero normal, de 120 × 90 m.

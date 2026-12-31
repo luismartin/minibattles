@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  pruebas:
+  simulacion:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -23,3 +23,30 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
+
+  # En el Chrome que ya trae la máquina.
+  navegador:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci
+      - run: npm run test:navegador
+      # Con las capturas de lo que ha salido distinto.
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: informe-navegador
+          path: playwright-report
+
+  # El resultado de todas, con el nombre de siempre.
+  pruebas:
+    if: always()
+    needs: [simulacion, navegador]
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.simulacion.result }}" = success && test "${{ needs.navegador.result }}" = success
