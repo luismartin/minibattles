@@ -25,6 +25,13 @@ Todo lo que se ha pedido para Minibattles. Cada regla tiene al menos una prueba 
 - **R16** Un botón coloca los ejércitos al azar.
 - **R65** Hay batallas de ejemplo variadas: todas caben en el tablero, y algunas montan su propio terreno al elegirlas.
 
+## Menús
+
+- **R70** Al abrir el juego hay un menú principal con «Iniciar batalla», que lleva a la preparación, y «Ajustes», con un engranaje.
+- **R71** La preparación solo muestra lo propio de esa batalla. Lo general (detalle, daño amigo, huida y cadencias) está en los ajustes, que se recuerdan y se pueden devolver a sus valores de partida.
+- **R72** En batalla, todas las opciones están recogidas tras un botón de menú que las despliega y las repliega, con un engranaje para los ajustes.
+- **R73** Los ajustes que se cambian en plena batalla se notan al momento, sin reiniciarla.
+
 ## Batalla
 
 - **R17** La máquina maneja a todos los soldados; el usuario observa hasta que gana un bando.
@@ -94,7 +101,7 @@ Todo lo que se ha pedido para Minibattles. Cada regla tiene al menos una prueba 
 - **R42** La batalla aprovecha la pantalla en cualquier tamaño de tablero: al empezar, la cámara encuadra a los ejércitos.
 - **R43** Al lanzar la batalla, el escenario llena la ventana, sea cual sea su forma: la cámara gira y se acerca lo necesario, y se reajusta si la ventana cambia. Si el usuario mueve la cámara, manda él.
 - **R66** Los soldados, también los jinetes, son figuras de bloques con cabeza, brazos y piernas, y sus gestos muestran lo que hacen: andar, batirse, cubrirse con el escudo, tensar el arco, cojear o caer. El cuerpo entero es del color de su bando. De lejos se simplifican.
-- **R67** El detalle de los soldados se elige en el panel o en plena batalla, y se recuerda: «Sencillo», una barra por soldado; «Figuras», el de partida; y «Vestidos». Cambiarlo no altera la batalla.
+- **R67** El detalle de los soldados se elige en los ajustes, también en plena batalla, y se recuerda: «Sencillo», una barra por soldado; «Figuras», el de partida; y «Vestidos». Cambiarlo no altera la batalla.
 - **R68** Vestidos llevan piel, pelo, ropa, tocado y calzado de la época de su arma, distintos dentro de una misma tropa. El torso y las mangas son del color de su bando. Quien saca el cuchillo no se cambia de ropa.
 - **R69** De cerca, los vestidos muestran en la cara lo que les pasa: ira al batirse, adrenalina a la carga, puntería, miedo al huir, dolor, agonía, muerte y alegría al ganar.
 - **R39** Mueve miles de soldados con fluidez.

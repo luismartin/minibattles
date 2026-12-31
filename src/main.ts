@@ -25,7 +25,7 @@ let land: Land = { ...LANDS.Colinas }
 let seed = 12
 let scale = 1
 let terrain: Terrain
-let mode: 'setup' | 'battle' = 'setup'
+let mode: 'menu' | 'setup' | 'battle' = 'menu'
 let paused = false, speed = 1, pending = 0
 let drawing: number | null = null
 let paths: Point[][] = []
@@ -59,7 +59,7 @@ const total = (t: number) => squads.reduce((s, q) => s + (q.team === t ? q.count
 function deploy() {
   sim = new Sim({
     squads, terrain, friendlyFire: $<HTMLInputElement>('ff').checked,
-    fleeRatio: +$<HTMLInputElement>('flee').value, pauses, seed: (Math.random() * 2 ** 31) | 0,
+    fleeRatio: +$<HTMLInputElement>('flee').value, pauses: { ...pauses }, seed: (Math.random() * 2 ** 31) | 0,
   })
   pending = 0
   view.reset()
@@ -204,11 +204,21 @@ function setMode(m: typeof mode) {
   mode = m
   document.body.dataset.mode = m
   $('result').hidden = true
-  setPaused(false)
+  setPaused(false); openBar(false); openSettings(false)
 }
-/** Encuadra la batalla en el hueco que dejan el marcador y los botones. */
-function fit() { view.frame(sim, () => ({ top: $('score').offsetHeight + 16, bottom: $('bar').offsetHeight + 16 })) }
-function setPaused(p: boolean) { paused = p; $('pause').textContent = p ? 'Seguir' : 'Pausa' }
+/** En batalla, todas las opciones están recogidas en este menú. */
+function openBar(on: boolean) {
+  $('bar').hidden = !on
+  $('burger').setAttribute('aria-expanded', String(on))
+  $('burger').setAttribute('aria-label', on ? 'Cerrar el menú' : 'Menú')
+}
+function openSettings(on: boolean) {
+  $('settings').hidden = !on
+  if (on) { openBar(false); $('closeSettings').focus() }
+}
+/** Encuadra la batalla en el hueco que deja el marcador. */
+function fit() { view.frame(sim, () => ({ top: $('score').offsetHeight + 16, bottom: 16 })) }
+function setPaused(p: boolean) { paused = p; $('pause').textContent = p ? 'Seguir' : 'Pausa'; $('resume').hidden = !p }
 
 const scoreCells = NAMES.map((n, t) => {
   const big = el('b'), small = el('small')
@@ -231,30 +241,66 @@ function showResult() {
   box.replaceChildren(
     el('strong', { textContent: w === 2 ? 'Nadie queda en pie' : `Gana el ${NAMES[w]}` }),
     el('span', { textContent: `${alive ? `${alive.fight + alive.flee} de ${alive.start} en pie, ` : ''}${Math.round(sim.time)} s de batalla` }),
+    el('button', { textContent: 'Volver a preparar', onclick: () => $('back').click() }),
   )
   box.hidden = false
 }
 
+// ---------------------------------------------------------------- ajustes
+
 const LEVELS: Record<Level, string> = { sencillo: 'Sencillo', figuras: 'Figuras', vestidos: 'Vestidos' }
-const levels = [...document.querySelectorAll<HTMLSelectElement>('select.level')]
-/** El detalle se elige igual en el panel y en plena batalla, y se recuerda para la próxima vez. */
-function setLevel(l: Level) {
-  view.setLevel(l)
-  for (const s of levels) s.value = l
+const level = $<HTMLSelectElement>('level'), ff = $<HTMLInputElement>('ff'), flee = $<HTMLInputElement>('flee')
+level.append(...Object.entries(LEVELS).map(([value, textContent]) => el('option', { value, textContent })))
+const recall = (key: string) => { try { return localStorage.getItem(key) } catch { return null /* navegación privada */ } }
+const remember = (key: string, value: string) => { try { localStorage.setItem(key, value) } catch { /* sin almacenamiento, solo dura esta visita */ } }
+function setLevel(l: Level) { level.value = l; view.setLevel(l) }
+level.onchange = () => { setLevel(level.value as Level); remember('detalle', level.value) }
+
+/** Lleva los ajustes a la batalla: a la que está en marcha, sin reiniciarla, o a la que se prepara. */
+function applyRules() {
+  if (mode === 'battle') {
+    sim.cfg.friendlyFire = ff.checked
+    sim.cfg.fleeRatio = +flee.value
+    for (const w of SHOOTERS) sim.retime(w.id, pauses[w.id])
+  } else deploy()
+  remember('ajustes', JSON.stringify({ friendlyFire: ff.checked, fleeRatio: +flee.value, pauses }))
 }
-for (const s of levels) {
-  s.append(...Object.entries(LEVELS).map(([value, textContent]) => el('option', { value, textContent })))
-  s.onchange = () => {
-    setLevel(s.value as Level)
-    try { localStorage.setItem('detalle', s.value) } catch { /* sin almacenamiento, solo dura esta visita */ }
-  }
+const showFlee = () => { $('fleeOut').textContent = `${(+flee.value).toLocaleString('es')} enemigos por soldado` }
+const setPause = SHOOTERS.map(w => {
+  const out = el('output'), many = w.burst > 1 ? 'una ráfaga' : w.id === 'arco' ? 'una flecha' : 'un tiro'
+  const range = el('input', { type: 'range', min: String(+(w.cooldown * 0.4).toFixed(1)), max: String(+(w.cooldown * 3).toFixed(1)), step: '0.1' })
+  range.dataset.w = w.id
+  // El mando se ajusta solo a su recorrido, así que un valor guardado no puede salirse.
+  const put = (v: number) => { range.value = String(v); pauses[w.id] = +range.value; out.textContent = `${many} cada ${pauses[w.id].toLocaleString('es')} s` }
+  range.oninput = () => { put(+range.value); applyRules() }
+  $('pauses').append(el('label', { className: 'field' }, el('span', {}, `${w.name}: `, out), range))
+  return put
+})
+/** Pone unos ajustes en los mandos; lo que falte o no valga queda como de partida. */
+function setRules(r: { friendlyFire?: unknown; fleeRatio?: unknown; pauses?: Record<string, unknown> } = {}) {
+  const num = (v: unknown, or: number) => (typeof v === 'number' && Number.isFinite(v) ? v : or)
+  ff.checked = r.friendlyFire !== false
+  flee.value = String(num(r.fleeRatio, 2)); showFlee()
+  SHOOTERS.forEach((w, k) => setPause[k](num(r.pauses?.[w.id], w.cooldown)))
 }
+ff.onchange = applyRules
+flee.oninput = () => { showFlee(); applyRules() }
+$('defaults').onclick = () => { setRules(); applyRules(); setLevel('figuras'); remember('detalle', 'figuras') }
 {
-  let saved: string | null = null
-  try { saved = localStorage.getItem('detalle') } catch { /* navegación privada */ }
+  const saved = recall('detalle')
   setLevel(saved && Object.hasOwn(LEVELS, saved) ? saved as Level : 'figuras')
+  try { setRules(JSON.parse(recall('ajustes') ?? '{}') ?? {}) } catch { setRules() }
 }
 
+// ---------------------------------------------------------------- botones
+
+$('play').onclick = () => setMode('setup')
+for (const b of document.querySelectorAll<HTMLButtonElement>('.home')) b.onclick = () => { setPaving(false); stopDrawing(); deploy(); setMode('menu'); view.unframe() }
+for (const b of document.querySelectorAll<HTMLButtonElement>('.gear')) b.onclick = () => { stopDrawing(); setPaving(false); openSettings(true) }
+$('closeSettings').onclick = () => openSettings(false)
+// Con ratón no se queda el foco: si no, la barra espaciadora volvería a abrir el menú en vez de pausar.
+$('burger').onclick = e => { openBar(!!$('bar').hidden); if (e.detail) $('burger').blur() }
+$('resume').onclick = () => setPaused(false)
 $('road').onclick = () => setPaving(!controls.onPath)
 $('unroad').onclick = () => { paths = []; repave() }
 $('start').onclick = () => { setPaving(false); stopDrawing(); deploy(); drawScore(); setMode('battle'); fit() }
@@ -267,19 +313,6 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('.full')) {
 }
 $('pause').onclick = () => setPaused(!paused)
 $('random').onclick = () => { stopDrawing(); squads = randomLayout(squads); drawPanel(); deploy() }
-$('ff').onchange = deploy
-const flee = $<HTMLInputElement>('flee')
-const showFlee = () => { $('fleeOut').textContent = `${(+flee.value).toLocaleString('es')} enemigos por soldado` }
-$('pauses').append(...SHOOTERS.map(w => {
-  const out = el('output'), many = w.burst > 1 ? 'una ráfaga' : w.id === 'arco' ? 'una flecha' : 'un tiro'
-  const range = el('input', { type: 'range', min: String(+(w.cooldown * 0.4).toFixed(1)), max: String(+(w.cooldown * 3).toFixed(1)), step: '0.1', value: String(w.cooldown) })
-  range.dataset.w = w.id
-  const show = () => { out.textContent = `${many} cada ${pauses[w.id].toLocaleString('es')} s` }
-  range.oninput = () => { pauses[w.id] = +range.value; show(); deploy() }
-  show()
-  return el('label', { className: 'field' }, el('span', {}, `${w.name}: `, out), range)
-}))
-flee.oninput = () => { showFlee(); deploy() }
 $('speed').onclick = e => {
   const b = (e.target as HTMLElement).closest('button')
   if (!b) return
@@ -319,9 +352,13 @@ preset.onchange = () => {
   land = { ...LANDS[p.land] }; relandscape()
 }
 addEventListener('keydown', e => {
-  if (e.key === 'Escape' && drawing !== null) stopDrawing()
-  if (e.key === 'Escape' && controls.onPath) setPaving(false)
-  if (e.key === ' ' && mode === 'battle' && !(e.target instanceof HTMLButtonElement || e.target instanceof HTMLSelectElement)) { e.preventDefault(); setPaused(!paused) }
+  if (e.key === 'Escape') {
+    if (drawing !== null) stopDrawing()
+    else if (controls.onPath) setPaving(false)
+    else if (!$('settings').hidden) openSettings(false)
+    else if (mode === 'battle') openBar(!!$('bar').hidden)
+  }
+  if (e.key === ' ' && mode === 'battle' && !(e.target instanceof HTMLElement && e.target.matches('button, select, input[type=checkbox]'))) { e.preventDefault(); setPaused(!paused) }
 })
 
 let last = performance.now()
@@ -348,10 +385,10 @@ function frame(now: number) {
 
 setBoard(scale)
 loadPreset(0)
-showFlee()
 showLand()
 buildLand()
 drawPanel()
 deploy()
+setMode('menu')
 if (import.meta.env.DEV) Object.assign(window, { mb: { view, get sim() { return sim }, get squads() { return squads } } })
 requestAnimationFrame(frame)
