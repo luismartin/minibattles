@@ -4,7 +4,7 @@ import type { Squad } from '../src/sim/formation'
 import { Sim, St, type BattleConfig } from '../src/sim/sim'
 import { Terrain } from '../src/sim/terrain'
 import { WEAPONS, weaponIndex } from '../src/sim/weapons'
-import { WEATHER, type WeatherId } from '../src/sim/weather'
+import { DRIFT, WEATHER, type WeatherId } from '../src/sim/weather'
 
 type Extra = Partial<Omit<Squad, 'id' | 'team' | 'rect'>>
 const troop = (team: 0 | 1, weapon: string, count: number, x: number, wide: number, extra: Extra = {}): Omit<Squad, 'id'> => ({ team, weapon, count, rect: { x0: x - 2, x1: x + 2, z0: -wide / 2, z1: wide / 2 }, ...extra })
@@ -168,10 +168,24 @@ describe('viento', () => {
     expect(drift('storm', 'arco', 0)).toBeGreaterThan(1)
   })
 
-  it('R103 los arqueros corrigen la puntería solo en parte: con viento aciertan menos, pero siguen acertando', () => {
-    const calm = range('clear', 'arco', 34, 80, { bearing: 0 }), gale = range('wind', 'arco', 34, 80, { bearing: 0 })
-    const hit = (r: typeof calm) => r.hurt / r.shots
-    expect(hit(gale)).toBeLessThan(hit(calm) * 0.9); expect(hit(gale)).toBeGreaterThan(hit(calm) * 0.25)
+  it('R103 los arqueros corrigen la puntería solo en parte: el viento de lado aparta sus flechas, pero mucho menos que si no contaran con él', () => {
+    /** Por flecha, lo que cae a un lado del blanco, y lo que la habría apartado el viento sin corregir. */
+    const off = (weather: WeatherId) => {
+      const side: number[] = [], raw: number[] = []
+      for (let seed = 1; seed <= 12; seed++) {
+        const s = field(weather, [troop(0, 'arco', 1, -17, 1), troop(1, 'punos', 1, 17, 1)], { bearing: 0, seed })
+        let z = 0, age = 0
+        walk(s, 60, () => {
+          s.x[0] = -17; s.x[1] = 17; s.z[0] = s.z[1] = 0; s.vx[1] = s.vz[1] = 0; s.hp[1] = 100; s.state[0] = s.state[1] = St.Fight
+          if (s.shots) { z = s.sz[0]; age = s.sage[0] } else if (age) { side.push(z); raw.push((DRIFT * age * age) / 2); age = 0 }
+        })
+      }
+      return { n: side.length, side: mean(side), raw: mean(raw), spread: mean(side.map(v => Math.abs(v))) }
+    }
+    const calm = off('clear'), gale = off('wind')
+    expect(gale.n).toBeGreaterThan(60); expect(Math.abs(calm.side)).toBeLessThan(0.4)
+    expect(gale.side).toBeGreaterThan(gale.raw * 0.25); expect(gale.side).toBeLessThan(gale.raw * 0.65)
+    expect(gale.spread).toBeGreaterThan(calm.spread * 1.2)
   })
 })
 
