@@ -7,6 +7,7 @@ import { KNIFE, WEAPONS } from './sim/weapons'
 import { LANDS, PRESETS, type Land } from './presets'
 import { Controls } from './view/controls'
 import { View } from './view/scene'
+import type { Level } from './view/soldiers'
 
 const MAX_TEAM = 2000
 const NAMES = ['Bando A', 'Bando B']
@@ -234,6 +235,26 @@ function showResult() {
   box.hidden = false
 }
 
+const LEVELS: Record<Level, string> = { sencillo: 'Sencillo', figuras: 'Figuras', vestidos: 'Vestidos' }
+const levels = [...document.querySelectorAll<HTMLSelectElement>('select.level')]
+/** El detalle se elige igual en el panel y en plena batalla, y se recuerda para la próxima vez. */
+function setLevel(l: Level) {
+  view.setLevel(l)
+  for (const s of levels) s.value = l
+}
+for (const s of levels) {
+  s.append(...Object.entries(LEVELS).map(([value, textContent]) => el('option', { value, textContent })))
+  s.onchange = () => {
+    setLevel(s.value as Level)
+    try { localStorage.setItem('detalle', s.value) } catch { /* sin almacenamiento, solo dura esta visita */ }
+  }
+}
+{
+  let saved: string | null = null
+  try { saved = localStorage.getItem('detalle') } catch { /* navegación privada */ }
+  setLevel(saved && Object.hasOwn(LEVELS, saved) ? saved as Level : 'figuras')
+}
+
 $('road').onclick = () => setPaving(!controls.onPath)
 $('unroad').onclick = () => { paths = []; repave() }
 $('start').onclick = () => { setPaving(false); stopDrawing(); deploy(); drawScore(); setMode('battle'); fit() }
@@ -300,7 +321,7 @@ preset.onchange = () => {
 addEventListener('keydown', e => {
   if (e.key === 'Escape' && drawing !== null) stopDrawing()
   if (e.key === 'Escape' && controls.onPath) setPaving(false)
-  if (e.key === ' ' && mode === 'battle' && !(e.target instanceof HTMLButtonElement)) { e.preventDefault(); setPaused(!paused) }
+  if (e.key === ' ' && mode === 'battle' && !(e.target instanceof HTMLButtonElement || e.target instanceof HTMLSelectElement)) { e.preventDefault(); setPaused(!paused) }
 })
 
 let last = performance.now()

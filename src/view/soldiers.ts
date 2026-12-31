@@ -2,9 +2,11 @@ import type * as THREE from 'three'
 import { DT, St, type Sim } from '../sim/sim'
 import type { Terrain } from '../sim/terrain'
 import { KNIFE, WEAPONS } from '../sim/weapons'
+import { FACES, GAPING, mood, Mood } from './faces'
+import { EYE, LIPS, MOUTH, TEETH, wardrobe, type Piece, type RGB } from './outfits'
 
-/** Piezas por soldado además del tronco: cabeza, dos brazos, dos piernas y carcaj. */
-export const LIMBS = 6
+/** Piezas por soldado además del tronco, como mucho: cabeza, brazos, piernas y carcaj; y vestidos, manos, calzado, prendas y cara. */
+export const DRESSED = 32
 /** Objetos en las manos: el arma y, con el arco, la flecha. */
 export const HELD = 2
 
@@ -12,6 +14,11 @@ export const HELD = 2
 const LEG = 0.78, TRUNK = 0.66, HEAD = 0.36, SHOULDER = 0.56, ARM = 0.66, THICK = 0.3
 /** Lado del cuerpo en el eje transversal. */
 const RIGHT = -1, LEFT = 1
+
+/** Lo que elige el jugador: una barra, figuras del color del bando, o figuras vestidas. */
+export type Level = 'sencillo' | 'figuras' | 'vestidos'
+/** Cuánto se dibuja: `bar`, una barra; `figure`, todo del color del bando; las demás, con ropa, y cada una añade a la anterior prendas pequeñas y expresión. */
+export type Look = 'bar' | 'figure' | 'plain' | 'full' | 'face'
 
 export interface Buffers {
   /** Un tronco por soldado, en su mismo índice; de lejos, el cuerpo entero menos la cabeza. */
@@ -45,13 +52,20 @@ function block(m: Float32Array, n: number, x: number, y: number, z: number, yaw:
   const sy = Math.sin(yaw), cy = Math.cos(yaw), s = Math.sin(pitch), c = Math.cos(pitch)
   write(m, n, cy * w, 0, -sy * w, s * sy * h, c * h, s * cy * h, c * sy * l, -s * l, c * cy * l, x, y, z)
 }
-/** Brazo o pierna: sale de una articulación hacia un punto, sin pasar de su largo. */
-function limb(m: Float32Array, n: number, x: number, y: number, z: number, tx: number, ty: number, tz: number, t: number, max: number) {
-  let dx = tx - x, dy = ty - y, dz = tz - z
-  const d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1, l = Math.min(max, Math.max(0.25, d))
-  dx /= d; dy /= d; dz /= d
+/** Rasgo de la cara: plano, ladeado `roll` y a la altura `y` sobre la barbilla, que está en `chin`; cabecea con la cabeza. */
+function mark(m: Float32Array, n: number, chin: number, nod: number, x: number, y: number, z: number, roll: number, w: number, h: number, l: number) {
+  const s = Math.sin(roll), c = Math.cos(roll), sn = Math.sin(nod), cn = Math.cos(nod)
+  write(m, n, c * w, s * w * cn, s * w * sn, -s * h, c * h * cn, c * h * sn, 0, -sn * l, cn * l, x, chin + y * cn - z * sn, y * sn + z * cn)
+}
+/** Tramo de brazo o de pierna: desde un punto, en una dirección ya normalizada, y con el largo justo. */
+function stub(m: Float32Array, n: number, x: number, y: number, z: number, dx: number, dy: number, dz: number, t: number, l: number) {
   const q = Math.sqrt(Math.max(1e-4, 1 - dx * dx)), ay = (-dx * dy) / q, az = (-dx * dz) / q
   write(m, n, q * t, ay * t, az * t, (dy * az - dz * ay) * t, (dz * q - dx * az) * t, (dx * ay - dy * q) * t, dx * l, dy * l, dz * l, x + (dx * l) / 2, y + (dy * l) / 2, z + (dz * l) / 2)
+}
+/** Brazo o pierna: sale de una articulación hacia un punto, sin pasar de su largo. */
+function limb(m: Float32Array, n: number, x: number, y: number, z: number, tx: number, ty: number, tz: number, t: number, max: number) {
+  const dx = tx - x, dy = ty - y, dz = tz - z, d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1
+  stub(m, n, x, y, z, dx / d, dy / d, dz / d, t, Math.min(max, Math.max(0.25, d)))
 }
 
 const clamp = (v: number) => Math.max(0, Math.min(1, v))
@@ -59,9 +73,11 @@ const clamp = (v: number) => Math.max(0, Math.min(1, v))
 /**
  * Soldados como figuras de bloques articuladas. Solo lee la simulación: los gestos salen de lo que ya pasa en ella.
  * `a`: fracción entre el paso anterior y el actual; `near`: ¿merece ese soldado el detalle, o basta con cabeza y cuerpo?
+ * `moods`: caras impuestas, para poder enseñarlas; sin ellas salen de lo que le pasa a cada uno.
  */
-export function drawSoldiers(sim: Sim, a: number, T: Terrain, colors: THREE.Color[], near: (x: number, y: number, z: number) => boolean, out: Buffers, max: number) {
+export function drawSoldiers(sim: Sim, a: number, T: Terrain, colors: THREE.Color[], near: (x: number, y: number, z: number) => boolean, out: Buffers, max: number, style: Look = 'figure', moods?: ((i: number) => Mood) | null) {
   const n = Math.min(sim.n, max), back = (1 - a) * DT, time = sim.time - back
+  const bar = style === 'bar', outfits = bar || style === 'figure' ? null : wardrobe(sim), face = style === 'face', close = face || style === 'full'
   let limbs = 0, held = 0, shields = 0
   for (let i = 0; i < n; i++) {
     const s = sim.state[i], w = WEAPONS[sim.weapon[i]], b = sim.mount[i], flying = sim.air[i] === 1, fallen = s >= St.Dying && !flying
@@ -69,7 +85,7 @@ export function drawSoldiers(sim: Sim, a: number, T: Terrain, colors: THREE.Colo
     let y = sim.py[i] + (sim.y[i] - sim.py[i]) * a, tilt = sim.ptilt[i] + (sim.tilt[i] - sim.ptilt[i]) * a, yaw = sim.heading[i]
     // `hit`: 1 en el momento del golpe o del disparo, y baja a 0 en un cuarto de segundo.
     const hit = sim.lunge[i] > 0 ? Math.min(1, sim.lunge[i] + back * 4) : 0
-    const duel = sim.mate[i] >= 0 && !flying && !fallen, melee = w.kind === 'melee', full = near(x, y, z)
+    const duel = sim.mate[i] >= 0 && !flying && !fallen, melee = w.kind === 'melee', full = !bar && near(x, y, z)
     const speed = flying || fallen ? 0 : Math.sqrt(sim.vx[i] ** 2 + sim.vz[i] ** 2), v = Math.min(1, speed / 3)
     const step = time * (s === St.Wounded ? 4 : 9) + i
     if (fallen) {
@@ -98,6 +114,10 @@ export function drawSoldiers(sim: Sim, a: number, T: Terrain, colors: THREE.Colo
     /** Todo el cuerpo es del color del bando; brazos y piernas, un punto más oscuros para que se distingan. */
     const paint = (tone: number) => { const c = limbs * 3; out.limbsColor[c] = r * tone; out.limbsColor[c + 1] = g * tone; out.limbsColor[c + 2] = bl * tone }
 
+    /** Color propio, apagado igual que el del bando si ha caído. */
+    const tint = (c: RGB) => { const j = limbs * 3; out.limbsColor[j] = c[0] + (q - c[0]) * k; out.limbsColor[j + 1] = c[1] + (q - c[1]) * k; out.limbsColor[j + 2] = c[2] + (q - c[2]) * k }
+    const wear = outfits ? outfits[i] : null
+
     if (full) {
       stand(yaw, lean)
       const guard = duel && v < 0.6 ? 1 : 0
@@ -114,20 +134,66 @@ export function drawSoldiers(sim: Sim, a: number, T: Terrain, colors: THREE.Colo
           const swing = Math.sin(step) * side * v * (s === St.Wounded ? (side === LEFT ? 0.2 : 0.9) : 0.75) * (1 - guard) + guard * side * (0.3 + hit * 0.25)
           fy = -Math.cos(swing) * LEG; fz = Math.sin(swing) * LEG
         }
-        paint(0.8)
-        limb(out.limbs, limbs++, b?.kind.id === 'horse' ? side * 0.36 : side * 0.14, 0, 0, fx, fy, fz, 0.21, LEG)
+        const hx = b?.kind.id === 'horse' ? side * 0.36 : side * 0.14
+        if (!wear) { paint(0.8); limb(out.limbs, limbs++, hx, 0, 0, fx, fy, fz, 0.21, LEG); continue }
+        // Pernera, caña y pie.
+        const d = Math.sqrt((fx - hx) ** 2 + fy * fy + fz * fz), ux = (fx - hx) / d, uy = fy / d, uz = fz / d, cut = LEG - Math.max(0.1, wear.boot), foot = wear.shoes ?? wear.skin
+        tint(wear.legs)
+        limb(out.limbs, limbs++, hx, 0, 0, fx, fy, fz, 0.2, cut)
+        tint(foot)
+        stub(out.limbs, limbs++, hx + ux * cut, uy * cut, uz * cut, ux, uy, uz, wear.shoes ? 0.22 : 0.17, LEG - cut)
+        if (close) {
+          tint(foot)
+          block(out.limbs, limbs++, hx + ux * (LEG - 0.06), uy * (LEG - 0.06) - uz * 0.08, uz * (LEG - 0.06) - uy * 0.08, 0, -Math.atan2(uz, -uy), 0.2, 0.12, 0.34)
+        }
       }
     }
 
     stand(yaw, tilt)
     if (full) block(out.trunk, i, 0, TRUNK / 2, 0, 0, 0, 0.5, TRUNK, THICK)
     else {
-      const low = b ? 0 : LEG
-      block(out.trunk, i, 0, (TRUNK - low) / 2, 0, 0, 0, 0.62, TRUNK + low, 0.36)
+      const low = b ? 0 : LEG, top = bar ? TRUNK + HEAD : TRUNK
+      block(out.trunk, i, 0, (top - low) / 2, 0, 0, 0, 0.62, top + low, bar ? 0.42 : 0.36)
     }
     const nod = s === St.Wounded ? 0.35 : 0
-    paint(1)
-    block(out.limbs, limbs++, 0, TRUNK + HEAD / 2 + 0.01, nod * 0.2, 0, nod, 0.34, HEAD, 0.34)
+    if (wear) tint(wear.skin); else paint(1)
+    if (!bar) block(out.limbs, limbs++, 0, TRUNK + HEAD / 2 + 0.01, nod * 0.2, 0, nod, 0.34, HEAD, 0.34)
+    if (full && wear) {
+      const put = (p: Piece, y: number, pitch: number) => {
+        if (typeof p[7] === 'number') paint(p[7]); else tint(p[7])
+        const c = Math.cos(pitch), sn = Math.sin(pitch)
+        block(out.limbs, limbs++, p[0], y + p[1] * c - p[2] * sn, p[1] * sn + p[2] * c, 0, p[6] + pitch, p[3], p[4], p[5])
+      }
+      const many = close ? wear.head.length : wear.bold
+      for (let j = 0; j < many; j++) put(wear.head[j], TRUNK + 0.01, nod)
+      if (close) {
+        const chin = TRUNK + 0.01, m = out.limbs, kind = !face ? Mood.Calm : moods ? moods(i) : mood(sim, i, hit, speed)
+        const f = kind === Mood.Dead && i & 1 ? GAPING : FACES[kind]
+        // Parpadea de vez en cuando, cada uno a su ritmo.
+        const blink = s < St.Dying && (time * 0.27 + i * 0.381) % 1 < 0.03
+        for (let side = RIGHT; side <= LEFT; side += 2) {
+          const shut = blink || (f.wink && side === LEFT)
+          if (f.stare && !shut) { tint(TEETH); mark(m, limbs++, chin, nod, side * 0.085, 0.2, 0.165, 0, 0.085, f.eye, 0.03) }
+          tint(EYE)
+          mark(m, limbs++, chin, nod, side * 0.085, 0.2, 0.172, side * f.slant, f.stare ? 0.035 : 0.07, shut ? 0.014 : f.stare ? 0.04 : f.eye, 0.03)
+          if (face) { tint(wear.brows); mark(m, limbs++, chin, nod, side * 0.085, 0.25 + f.brow, 0.175, side * f.frown, 0.095, 0.024, 0.03) }
+        }
+        if (face) {
+          const z = wear.bearded ? 0.2 : 0.17, y = 0.085, lip = wear.bearded ? LIPS : MOUTH
+          if (f.open) {
+            tint(MOUTH); mark(m, limbs++, chin, nod, 0, y, z, 0, f.wide * 2, f.open, 0.03)
+            if (f.teeth) { tint(TEETH); mark(m, limbs++, chin, nod, 0, y + f.open / 2 - 0.012, z + 0.004, 0, f.wide * 1.7, 0.022, 0.03) }
+          }
+          // Cada comisura es media boca, o el rabillo si está abierta.
+          if (!f.open || f.curve) for (let side = RIGHT; side <= LEFT; side += 2) {
+            const l = f.open ? 0.05 : f.wide, from = f.open ? f.wide : 0, r = side * f.curve
+            tint(lip)
+            mark(m, limbs++, chin, nod, side * (from + l / 2), y + (f.open ? Math.sign(f.curve) * f.open * 0.4 : -Math.sin(f.curve) * l / 2) + Math.sin(f.curve) * l / 2, z + 0.002, r, l + 0.012, 0.024, 0.03)
+          }
+        }
+      }
+      if (close) for (const p of wear.body) if (!b || p[1] > 0) put(p, 0, 0)
+    }
     if (full && w.id === 'arco') {
       const c = limbs * 3
       out.limbsColor[c] = 0.2; out.limbsColor[c + 1] = 0.12; out.limbsColor[c + 2] = 0.06
@@ -225,10 +291,17 @@ export function drawSoldiers(sim: Sim, a: number, T: Terrain, colors: THREE.Colo
       out.shieldsColor[c] = r * 0.6 + add; out.shieldsColor[c + 1] = g * 0.6 + add; out.shieldsColor[c + 2] = bl * 0.6 + add
     }
     if (full) {
-      paint(0.9)
-      limb(out.limbs, limbs++, RIGHT * 0.33, SHOULDER, 0, rx, ry, rz, 0.16, ARM)
-      paint(0.9)
-      limb(out.limbs, limbs++, LEFT * 0.33, SHOULDER, 0, lx, ly, lz, 0.16, ARM)
+      for (let side = RIGHT; side <= LEFT; side += 2) {
+        const hx = side * 0.33, tx = side < 0 ? rx : lx, ty = side < 0 ? ry : ly, tz = side < 0 ? rz : lz
+        if (!wear) { paint(0.9); limb(out.limbs, limbs++, hx, SHOULDER, 0, tx, ty, tz, 0.16, ARM); continue }
+        // Manga, y lo que asoma de ella: el antebrazo o solo la mano.
+        const d = Math.sqrt((tx - hx) ** 2 + (ty - SHOULDER) ** 2 + tz * tz) || 1, l = Math.min(ARM, Math.max(0.4, d)), cut = l - Math.min(wear.bare, l - 0.25)
+        const ux = (tx - hx) / d, uy = (ty - SHOULDER) / d, uz = tz / d
+        paint(0.9)
+        limb(out.limbs, limbs++, hx, SHOULDER, 0, hx + ux * cut, SHOULDER + uy * cut, uz * cut, 0.17, ARM)
+        tint(wear.skin)
+        stub(out.limbs, limbs++, hx + ux * cut, SHOULDER + uy * cut, uz * cut, ux, uy, uz, 0.14, l - cut)
+      }
     }
   }
   return { bodies: n, limbs, held, shields }
