@@ -10,6 +10,7 @@ Es un prototipo con [Three.js](https://threejs.org) y TypeScript. Si convence, l
 
 - **Ejércitos:** hasta 2000 soldados por bando, a pie, a caballo o en elefante, con armas que van de los puños a las catapultas y tres clases de cañón, y escudo para quien tenga una mano libre. La infantería lucha en orden abierto o en formación cerrada, y cada tropa puede llevar oficiales y estandartes que la sostienen, y armadura ligera o pesada. Con un oficial a la vista, la infantería decide sola cuándo formar un muro de escudos o un cuadro de picas, retirarse en orden o quedarse en reserva. Bajo un fuego intenso, los soldados se agachan. Se colocan dibujando un rectángulo o al azar.
 - **Terreno:** relieve, bosques, rocas, aldeas y caminos dibujados a mano, en tres tamaños de tablero.
+- **Clima:** lluvia, barro, viento, niebla o tormenta, que cambian cómo se marcha, se dispara y arde el fuego.
 - **Ajustes:** daño amigo, cuándo empieza a huir un ejército, si quien huye puede escapar del tablero, cadencia de cada arma a distancia y detalle de los soldados. Se abren desde el menú principal, la preparación o la batalla en marcha, y se recuerdan.
 - **Soldados:** tres niveles de detalle, de una barra a figuras vestidas según la época de su arma y con expresión en la cara.
 - **Demostración:** batallas al azar, una tras otra, para sentarse a mirar.
@@ -54,11 +55,13 @@ Están en [REGLAS.md](REGLAS.md), cada una con sus pruebas. Una regla nueva se a
 - `src/sim/`: reglas, física, moral y formaciones. No depende de Three.js ni del navegador: es la parte que se portaría a Godot.
   - `sim.ts`: la batalla, paso a paso.
   - `weapons.ts` y `mounts.ts`: tablas de armas y monturas. Aquí se equilibra el juego.
+  - `weather.ts`: tabla de climas y lo que hace cada uno.
   - `terrain.ts` y `board.ts`: relieve, obstáculos, caminos, aldeas y tamaño del tablero.
   - `formation.ts`: reparto de las tropas.
 - `src/view/`: dibujo con Three.js, cámara y controles.
   - `soldiers.ts`: las figuras y sus gestos, sacados de lo que pasa en la simulación.
   - `outfits.ts` y `faces.ts`: la ropa de cada época y las expresiones. Se ven todas juntas en http://localhost:5188/muestra.html, que no se publica.
+  - `sky.ts`: lluvia, rachas de viento y niebla.
 - `src/demo.ts`: las clases de batalla de la demostración y su sorteo.
 - `src/main.ts`: editor y bucle principal.
 - `test/`: pruebas de la simulación, de la interfaz y del rendimiento.

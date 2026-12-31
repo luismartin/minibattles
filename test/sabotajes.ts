@@ -15,7 +15,7 @@ export interface Sabotage {
 
 const SIM = 'src/sim/sim.ts', LAND = 'src/sim/terrain.ts', ARMS = 'src/sim/weapons.ts', PLATE = 'src/sim/armor.ts', MOUNT = 'src/sim/mounts.ts', RANKS = 'src/sim/formation.ts'
 const BOARD = 'src/sim/board.ts', MAIN = 'src/main.ts', PRE = 'src/presets.ts', DEMO = 'src/demo.ts', CSS = 'src/style.css'
-const VIEW = 'src/view/scene.ts', MEN = 'src/view/soldiers.ts', SCAPE = 'src/view/land.ts', HAND = 'src/view/controls.ts', ANIMAL = 'src/view/beasts.ts', OUTFIT = 'src/view/outfits.ts', FACE = 'src/view/faces.ts', TACTIC = 'src/sim/tactics.ts'
+const VIEW = 'src/view/scene.ts', MEN = 'src/view/soldiers.ts', SCAPE = 'src/view/land.ts', HAND = 'src/view/controls.ts', ANIMAL = 'src/view/beasts.ts', OUTFIT = 'src/view/outfits.ts', FACE = 'src/view/faces.ts', TACTIC = 'src/sim/tactics.ts', CLIMATE = 'src/sim/weather.ts', AIR = 'src/view/sky.ts'
 
 const LIST: [rule: string, what: string, file: string, find: string, into: string][] = [
   // Tablero
@@ -56,7 +56,7 @@ const LIST: [rule: string, what: string, file: string, find: string, into: strin
   ['R16', 'los enemigos pueden salir mezclados', RANKS, 'p.team === q.team ? 1.5 : 18', 'p.team === q.team ? 1.5 : -99'],
   ['R16', 'el botón al azar no hace nada', MAIN, 'squads = randomLayout(squads); ', ''],
   ['R65', 'una batalla de ejemplo se sale del tablero', PRE, "[[0, 'espada', 30, -18, -14, -14, 14]", "[[0, 'espada', 30, -18, -14, -14, 14], [0, 'espada', 2100, 0, 0, 9, 9]"],
-  ['R65', 'los ejemplos no montan su terreno', MAIN, 'land = { ...LANDS[p.land] }; relandscape()\n}', 'relandscape()\n}'],
+  ['R65', 'los ejemplos no montan su terreno', MAIN, 'land = { ...LANDS[p.land] }; setWeather', 'setWeather'],
 
   // Batalla
   ['R17', 'la batalla nunca se da por acabada', SIM, 'else if (!alive[0]) this.winner = 1', ''],
@@ -220,11 +220,11 @@ const LIST: [rule: string, what: string, file: string, find: string, into: strin
   ['R63', 'atraviesan la refriega en vez de rodearla', SIM, 'if (!f || !busy) return [nx, nz]', 'return [nx, nz]'],
 
   // Artillería y fuego
-  ['R55', 'el cañón de granada es tan flojo como el de bala', ARMS, 'damage: 200, cooldown: 9, speed: 0.6, spread: 0.022, ammo: 40, arc: 0.36, radius: 4.6', 'damage: 60, cooldown: 9, speed: 0.6, spread: 0.022, ammo: 40, arc: 0.36, radius: 2.5'],
+  ['R55', 'el cañón de granada es tan flojo como el de bala', ARMS, 'damage: 200, cooldown: 9, speed: 0.6, spread: 0.022, damp: 0.15, sail: 0.12, ammo: 40, arc: 0.36, radius: 4.6', 'damage: 60, cooldown: 9, speed: 0.6, spread: 0.022, damp: 0.15, sail: 0.12, ammo: 40, arc: 0.36, radius: 2.5'],
   ['R56', 'la bala de cañón se para en el primero', SIM, 'const heavy = this.mount[j] ? 0.6 : 0.88', 'const heavy = 0'],
   ['R56', 'la bala no rebota', SIM, 'const hard = into < -1.5, back = -into * (hard ? 1.35 : 1)', 'const hard = into < -1.5, back = -into'],
   ['R56', 'la bala atraviesa los edificios', SIM, 'const keep = wall.down ? 0.6 : -0.15', 'const keep = 1'],
-  ['R57', 'la catapulta tira bajo', ARMS, 'spread: 0.03, ammo: 25, arc: 0.8', 'spread: 0.03, ammo: 25, arc: 0.12'],
+  ['R57', 'la catapulta tira bajo', ARMS, 'spread: 0.03, sail: 0.12, ammo: 25, arc: 0.8', 'spread: 0.03, sail: 0.12, ammo: 25, arc: 0.12'],
   ['R57', 'la catapulta de fuego no prende', ARMS, 'siege: 8, fire: 9', 'siege: 8, fire: 0'],
   ['R58', 'nada arde', SIM, 'p.burning = true', 'return'],
   ['R58', 'lo quemado no se tizna', SIM, "p.charred = true; this.wrecks.push({ prop: p, what: 'charred', h: p.h })", ''],
@@ -324,12 +324,40 @@ const LIST: [rule: string, what: string, file: string, find: string, into: strin
   ['R81', 'en un móvil hay tantos soldados como en un ordenador', MAIN, '? 450 : 1100', '? 1100 : 1100'],
   ['R82', 'los elefantes arrasan', DEMO, 'horse: 2.2, elephant: 14', 'horse: 2.2, elephant: 3'],
   ['R82', 'una batalla interminable para la demostración', MAIN, 'if (sim.winner < 0 && sim.time < LIMIT) return', 'if (sim.winner < 0) return'],
-  ['R83', 'al salir, la preparación se queda con la última batalla de la demostración', MAIN, ';({ squads, land, seed, scale, paths } = demo.own)', ''],
+  ['R83', 'al salir, la preparación se queda con la última batalla de la demostración', MAIN, ';({ squads, land, weather, seed, scale, paths } = demo.own)', ''],
+  ['R83', 'al salir, se queda el clima de la demostración', MAIN, ';({ squads, land, weather, seed, scale, paths } = demo.own)', ';({ squads, land, seed, scale, paths } = demo.own)'],
   ['R83', 'al salir, el tablero se queda del tamaño de la demostración', MAIN, 'setBoard(scale); buildLand()\n}', 'buildLand()\n}'],
   ['R83', 'las reglas que cambia el usuario solo duran una batalla', MAIN, 'if (demo) demo.tuned = true', ''],
   ['R84', 'la pausa no detiene la cuenta atrás', MAIN, '    stepDemo(real)\n  }', '  }\n  stepDemo(real)'],
   ['R84', 'el menú de batalla no deja pasar a la siguiente', MAIN, "$('next').onclick = () => { openBar(false); nextShow() }", ''],
   ['R84', 'al cambiar de batalla se cierran los ajustes', MAIN, "if (mode === 'battle') { $('result').hidden = true; setPaused(false) } else setMode('battle')", "setMode('battle')"],
+  // Clima
+  ['R100', 'elegir el clima no hace nada', MAIN, 'setWeather(weatherPick.value as WeatherId); buildLand()', 'buildLand()'],
+  ['R100', 'los ejemplos no traen su clima', MAIN, "setWeather(p.weather ?? 'clear')", "setWeather('clear')"],
+  ['R100', 'el clima de un ejemplo se queda puesto en el siguiente', MAIN, "setWeather(p.weather ?? 'clear')", 'setWeather(p.weather ?? weather)'],
+  ['R100', 'en la demostración siempre está despejado', DEMO, "(calm ? 'clear' : other)", "'clear'"],
+  ['R100', 'el día despejado hay niebla', CLIMATE, 'gale: 0, view: Infinity }', 'gale: 0, view: 20 }'],
+  ['R101', 'el barro no frena', SIM, ' * this.footing(i)\n', '\n'],
+  ['R101', 'el barro frena igual a los caballos', CLIMATE, 'horse: 0.28', 'horse: 0.15'],
+  ['R101', 'la armadura pesada no se hunde en el barro', CLIMATE, 'engine: 0.4, armor: [0, 0.04, 0.12]', 'engine: 0.4, armor: [0, 0, 0]'],
+  ['R101', 'el barro no cansa', SIM, 'if (k > 0 && this.sky.mud && !this.firm(i))', 'if (false)'],
+  ['R101', 'los caminos también se embarran', SIM, 'if (!this.terrain.roads.length) return false', 'return false'],
+  ['R102', 'los arcos no se mojan', SIM, ' * (1 - w.damp * this.sky.rain) : 1', ' : 1'],
+  ['R102', 'la pólvora no se moja', SIM, 'this.rnd() < w.damp * this.sky.rain }', 'false }'],
+  ['R102', 'bajo la lluvia los bosques arden igual', SIM, ' * (1 - 0.8 * this.sky.rain)', ''],
+  ['R102', 'el fuego del suelo no se apaga con la lluvia', SIM, 'life: w.fire * (1 - 0.5 * this.sky.rain)', 'life: w.fire'],
+  ['R103', 'el viento no desvía nada', SIM, 'if (this.sky.gale && w.sail)', 'if (false)'],
+  ['R103', 'el viento se lleva las balas de cañón como si fueran flechas', ARMS, 'damp: 0.25, sail: 0.05', 'damp: 0.25, sail: 1'],
+  ['R103', 'los arqueros no corrigen el viento', CLIMATE, 'ALLOW = 0.55', 'ALLOW = -1'],
+  ['R103', 'el fuego no sigue al viento', SIM, 'LEAP * (1 + 0.9 * along)', 'LEAP'],
+  ['R104', 'la niebla no tapa nada', SIM, 'if (d > this.sky.view) return false', ''],
+  ['R104', 'en la niebla se quedan parados', SIM, 'speed *= (1 - CROUCH.slow * this.crouch(i))', 'if (this.sky.view < 99 && t >= 0 && !this.seen[i]) speed = 0\n      speed *= (1 - CROUCH.slow * this.crouch(i))'],
+  ['R105', 'no se ve llover', AIR, 'l.visible = n > 0', 'l.visible = false'],
+  ['R105', 'la niebla no se ve', AIR, 'if (w.view < Infinity) {', 'if (false) {'],
+  ['R105', 'la niebla tapa a los soldados', AIR, 'opacity: map ? 0.6 : 0.2', 'opacity: 5'],
+  ['R105', 'el barro no se ve', SCAPE, 'if (w.mud) {', 'if (false) {'],
+  ['R105', 'los estandartes no siguen al viento', MEN, 'wave = gale ?', 'wave = false ?'],
+  ['R105', 'la lluvia no se para con la pausa', AIR, 'if (dt > 0) { this.time += dt; this.draw() }', 'this.time += 0.05; this.draw()'],
   ['R39', 'de lejos también llevan todo el detalle', VIEW, 'if (this.host.clientHeight / h < DETAIL) return () => false', ''],
   ['R39', 'cada soldado mira a todo el tablero', SIM, 'for (let r = Math.max(0, r0 - 1); r <= Math.min(ROWS - 1, r0 + 1); r++)\n      for (let c = Math.max(0, c0 - 1); c <= Math.min(COLS - 1, c0 + 1); c++)', 'for (let r = 0; r < ROWS; r++)\n      for (let c = 0; c < COLS; c++)'],
 ]

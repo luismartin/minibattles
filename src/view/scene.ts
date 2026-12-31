@@ -4,10 +4,12 @@ import type { Rect } from '../sim/formation'
 import { DT, St, type Sim, type Wreck } from '../sim/sim'
 import { FLAT, Terrain, type Point } from '../sim/terrain'
 import { WEAPONS } from '../sim/weapons'
+import { WEATHER, type Weather, type WeatherId } from '../sim/weather'
 import { drawBeasts, MAX_PARTS } from './beasts'
 import { drawEngine, MAX_ENGINE_PARTS } from './engines'
 import { Land } from './land'
 import type { Mood } from './faces'
+import { Sky } from './sky'
 import { drawSoldiers, DRESSED, HELD, type Level } from './soldiers'
 
 const MAX_UNITS = 4000
@@ -17,6 +19,10 @@ const MAX_TRACERS = 600
 const MAX_BLASTS = 48
 const MAX_FLAMES = 1600
 const EDGE_POINTS = 40
+/** Luz del sol y del cielo con cada clima: sin sol, las sombras se borran, pero no se oscurece tanto como para confundir los bandos. */
+const LIGHT: Record<WeatherId, [sun: number, sky: number]> = { clear: [2.45, 1.15], rain: [1.1, 2.2], mud: [2.1, 1.3], wind: [2.45, 1.15], fog: [0.8, 2.3], storm: [0.75, 2.2] }
+/** Rapidez a la que el viento se lleva el humo, en m/s. */
+const WAFT = 6
 /** Píxeles por metro a partir de los cuales los soldados se dibujan con brazos y piernas. */
 const DETAIL = 8
 /** Y a partir de los cuales se distinguen las prendas pequeñas. */
@@ -45,6 +51,8 @@ export class View {
   private readonly outline: THREE.LineLoop
   private readonly trace = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x000000, depthTest: false }))
   private readonly land = new Land()
+  private readonly sky = new Sky()
+  private readonly dome = new THREE.HemisphereLight(0xffffff, 0xa4acbc, 1.15)
   private readonly sun = new THREE.DirectionalLight(0xffffff, 2.45)
   private terrain = new Terrain(FLAT)
   /** Tamaño del tablero respecto al normal. */
@@ -82,7 +90,7 @@ export class View {
     this.scene.background = new THREE.Color(0x000000)
 
     this.scene.add(this.land.group)
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0xa4acbc, 1.15))
+    this.scene.add(this.dome, this.sky.group)
     this.sun.castShadow = true
     this.sun.shadow.mapSize.set(4096, 4096)
     this.sun.shadow.bias = -0.0006
@@ -159,10 +167,12 @@ export class View {
     this.trace.geometry = new THREE.BufferGeometry().setFromPoints(pts.map(p => new THREE.Vector3(p.x, this.terrain.height(p.x, p.z) + 0.1, p.z)))
   }
 
-  setTerrain(t: Terrain) {
+  setTerrain(t: Terrain, w: Weather = WEATHER[0], bearing = 0) {
     this.terrain = t
     this.scale = BOARD.width / BASE.width
-    this.land.build(t)
+    this.land.build(t, w, bearing)
+    this.sky.set(w, bearing, t)
+    ;[this.sun.intensity, this.dome.intensity] = LIGHT[w.id]
     const k = this.scale
     this.sun.position.set(-62 * k, 70 * k, 28 * k)
     Object.assign(this.sun.shadow.camera, { left: -78 * k, right: 78 * k, top: 72 * k, bottom: -72 * k, near: 1, far: 220 * k })
@@ -172,7 +182,7 @@ export class View {
   }
 
   reset() {
-    this.land.sync()
+    this.land.sync(); this.sky.restart()
     this.stuckN = 0; this.tracerList = []; this.blastList = []
     for (const b of this.bit) b.life = 0
   }
@@ -354,7 +364,7 @@ export class View {
   /** `alpha`: fracción entre el paso anterior y el actual; `dt`: segundos simulados desde el último dibujo. */
   render(sim: Sim, alpha: number, dt: number) {
     this.consume(sim)
-    this.land.update(dt)
+    this.land.update(dt); this.sky.update(dt)
     this.glide()
     this.updateCamera()
     this.drawUnits(sim, alpha)
@@ -393,7 +403,7 @@ export class View {
     for (const p of this.bit) {
       if (p.life <= 0) continue
       p.life -= dt
-      if (p.float) { const k = Math.exp(-dt * 1.2); p.vx *= k; p.vy *= k; p.vz *= k } else p.vy -= 9.8 * dt
+      if (p.float) { const k = Math.exp(-dt * 1.2); const gx = sim.gustX * WAFT, gz = sim.gustZ * WAFT; p.vx = gx + (p.vx - gx) * k; p.vy *= k; p.vz = gz + (p.vz - gz) * k } else p.vy -= 9.8 * dt
       p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt
       const floor = this.terrain.height(p.x, p.z) + p.s / 2
       if (p.y < floor && p.y > floor - 3 && Math.abs(p.x) < BOARD.width / 2 && Math.abs(p.z) < BOARD.depth / 2) { p.y = floor; p.vy = 0; p.vx *= 0.8; p.vz *= 0.8 }
@@ -418,7 +428,7 @@ export class View {
       const t = (time * (0.9 + (seed % 7) * 0.1) + seed * 0.37) % 1, s = size * (1 - t) * (0.7 + (seed % 5) * 0.12)
       this.tmp.setHSL(0.1 - t * 0.085, 1, 0.54 - t * 0.08)
       col[n * 3] = this.tmp.r; col[n * 3 + 1] = this.tmp.g; col[n * 3 + 2] = this.tmp.b
-      put(m, n++, x + Math.sin(time * 3 + seed) * 0.12, y + t * size * 2.4 + s * 0.5, z, seed + t * 2, 0.4, s, s * 1.5, s)
+      put(m, n++, x + Math.sin(time * 3 + seed) * 0.12 + sim.gustX * t * size * 1.6, y + t * size * 2.4 + s * 0.5, z + sim.gustZ * t * size * 1.6, seed + t * 2, 0.4, s, s * 1.5, s)
     }
     for (const b of sim.blazes) {
       const p = b.prop, fade = Math.min(1, b.left / 2, (b.life - b.left) * 1.5 + 0.2)

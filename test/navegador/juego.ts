@@ -9,6 +9,8 @@ declare global {
     mb: { view: View; sim: Sim; squads: Squad[] }
     /** Con el reloj parado, avanza `n` fotogramas de `ms`; sin `draw`, sin gastar tiempo en dibujarlos. */
     tick(n: number, ms?: number, draw?: boolean): void
+    /** Vuelve a empezar el azar fijado. */
+    reseed(): void
   }
 }
 export { expect }
@@ -33,6 +35,8 @@ export async function open(page: Page, { still = false, url = '/', menu = false 
   await page.addInitScript(still => {
     let s = 7
     Math.random = () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), s | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
+    // Three.js gasta azar con cada objeto que crea: sin esto, añadir uno al dibujo cambiaría las batallas de las capturas.
+    window.reseed = () => { s = 7 }
     if (!still) return
     let now = 1000, next: FrameRequestCallback = () => {}
     performance.now = () => now
@@ -102,6 +106,7 @@ export async function pose(page: Page, land: string, troops: Troop[], camera: { 
   await page.evaluate(([troops, cam]) => {
     const { mb } = window, wide = (t: Troop) => (t.wide ?? t.count) / 2
     mb.squads.splice(0, Infinity, ...troops.map((t, id): Squad => ({ id: id + 1000, team: t.team, weapon: t.weapon, count: t.count, mount: t.mount, shield: t.shield, lead: t.lead, armor: t.armor, rect: { x0: t.x - 0.5, x1: t.x + 0.5, z0: t.z - wide(t), z1: t.z + wide(t) } })))
+    window.reseed()
     document.getElementById('ff')!.dispatchEvent(new Event('change')) // vuelve a desplegar
     mb.view.setZoom(cam.zoom ?? 1)
     mb.view.look.set(cam.x ?? 0, 0, cam.z ?? 0)

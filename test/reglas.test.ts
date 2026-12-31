@@ -4,11 +4,11 @@ import { SABOTAGES } from './sabotajes'
 
 const TESTS = import.meta.glob<string>(['./*.test.ts', './navegador/*.prueba.ts', '!./reglas.test.ts'], { query: '?raw', import: 'default', eager: true })
 const SOURCES = import.meta.glob<string>('../src/**/*.{ts,css}', { query: '?raw', import: 'default', eager: true })
-const rules = [...reglas.matchAll(/^- \*\*(R\d\d)\*\*/gm)].map(m => m[1])
+const rules = [...reglas.matchAll(/^- \*\*(R\d{2,3})\*\*/gm)].map(m => m[1])
 
 it('todas las reglas de REGLAS.md tienen prueba, y ninguna prueba cita una regla inexistente', () => {
   const titles = Object.values(TESTS).flatMap(s => [...s.matchAll(/\b(?:it|test)\(\s*(['"`])(.*?)\1/g)].map(m => m[2]))
-  const tested = new Set(titles.flatMap(t => t.match(/\bR\d\d\b/g) ?? []))
+  const tested = new Set(titles.flatMap(t => t.match(/\bR\d{2,3}\b/g) ?? []))
   expect(new Set(rules).size).toBe(rules.length)
   expect(rules.filter(r => !tested.has(r)), 'reglas sin prueba').toEqual([])
   expect([...tested].filter(r => !rules.includes(r)), 'reglas sin documentar').toEqual([])

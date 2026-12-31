@@ -1,9 +1,10 @@
 import type { Squad } from './sim/formation'
 import type { TerrainConfig } from './sim/terrain'
+import type { WeatherId } from './sim/weather'
 
 export type Row = [team: 0 | 1, weapon: string, count: number, x0: number, z0: number, x1: number, z1: number, extra?: Pick<Squad, 'mount' | 'shield' | 'tight' | 'lead' | 'armor'>]
-/** Batallas de ejemplo; si traen terreno, se monta al elegirlas. */
-export const PRESETS: { name: string; land?: string; rows: Row[] }[] = [
+/** Batallas de ejemplo; si traen terreno, se monta al elegirlas, con su clima. */
+export const PRESETS: { name: string; land?: string; weather?: WeatherId; rows: Row[] }[] = [
   { name: 'Choque de espadas', rows: [[0, 'espada', 300, -36, -30, -20, 30, { armor: 'light', lead: true }], [0, 'arco', 100, -50, -30, -42, 30, { lead: true }], [1, 'espada', 300, 20, -30, 36, 30, { armor: 'light', lead: true }], [1, 'arco', 100, 42, -30, 50, 30, { lead: true }]] },
   { name: 'Muro de escudos', rows: [[0, 'espada', 210, -34, -30, -20, 30, { armor: 'heavy', shield: true, tight: true, lead: true }], [0, 'arco', 80, -48, -28, -42, 28, { lead: true }], [1, 'espada', 350, 20, -32, 36, 32, { lead: true }], [1, 'arco', 120, 42, -30, 50, 30, { lead: true }]] },
   { name: 'Mil contra mil', rows: [[0, 'espada', 1000, -56, -42, -14, 42, { lead: true }], [1, 'espada', 1000, 14, -42, 56, 42, { lead: true }]] },
@@ -25,6 +26,10 @@ export const PRESETS: { name: string; land?: string; rows: Row[] }[] = [
   { name: 'Fusileros y caballería', land: 'Colinas', rows: [[0, 'rifle', 110, -44, -36, -36, 36, { lead: true }], [0, 'canon-bala', 6, -56, -24, -52, 24], [1, 'espada', 220, 32, -36, 54, 36, { mount: 'horse', lead: true }], [1, 'rifle', 70, 22, -30, 28, 30, { lead: true }]] },
   { name: 'Combate en la aldea', land: 'Aldea', rows: [[0, 'metralleta', 98, -44, -34, -36, 34, { armor: 'light' }], [0, 'granada', 45, -34, -30, -30, 30], [1, 'rifle', 100, 36, -34, 44, 34, { armor: 'light' }], [1, 'bazooka', 12, 48, -26, 52, 26]] },
   { name: 'Un poco de todo', land: 'Montaña', rows: [[0, 'pica', 80, -26, -30, -20, 30, { lead: true }], [0, 'espada', 120, -36, -30, -30, 30, { armor: 'light', shield: true, lead: true }], [0, 'espada', 50, -36, -42, -22, -34, { armor: 'heavy', mount: 'horse', lead: true }], [0, 'arco', 60, -46, -28, -42, 28, { lead: true }], [0, 'catapulta', 4, -56, -20, -52, 20], [1, 'pica', 80, 20, -30, 26, 30, { lead: true }], [1, 'espada', 120, 30, -30, 36, 30, { armor: 'light', shield: true, lead: true }], [1, 'espada', 50, 22, 34, 36, 42, { armor: 'heavy', mount: 'horse', lead: true }], [1, 'arco', 60, 42, -28, 46, 28, { lead: true }], [1, 'catapulta', 4, 52, -20, 56, 20]] },
+  { name: 'Caballeros en el barro', land: 'Llanura', weather: 'mud', rows: [[0, 'espada', 105, -52, -32, -36, 32, { armor: 'heavy', mount: 'horse', lead: true }], [0, 'espada', 170, -32, -30, -24, 30, { armor: 'heavy', lead: true }], [1, 'pica', 105, 14, -30, 18, 30, { lead: true }], [1, 'arco', 200, 24, -34, 36, 34, { lead: true }], [1, 'garrote', 60, 42, -28, 46, 28, { lead: true }]] },
+  { name: 'Flechas al viento', land: 'Colinas', weather: 'wind', rows: [[0, 'arco', 180, -46, -34, -36, 34, { lead: true }], [0, 'espada', 170, -30, -32, -22, 32, { lead: true }], [1, 'arco', 180, 36, -34, 46, 34, { lead: true }], [1, 'espada', 170, 22, -32, 30, 32, { lead: true }]] },
+  { name: 'Encuentro en la niebla', land: 'Bosque', weather: 'fog', rows: [[0, 'rifle', 58, -44, -34, -38, 34, { lead: true }], [0, 'canon-bala', 3, -54, -20, -50, 20], [1, 'espada', 225, 28, -34, 42, 34, { shield: true, lead: true }], [1, 'arco', 50, 46, -28, 50, 28, { lead: true }]] },
+  { name: 'Tormenta sobre la aldea', land: 'Aldea', weather: 'storm', rows: [[0, 'rifle', 60, -46, -32, -40, 32, { lead: true }], [0, 'espada', 130, -36, -32, -28, 32, { lead: true }], [1, 'rifle', 60, 40, -32, 46, 32, { lead: true }], [1, 'espada', 130, 28, -32, 36, 32, { lead: true }]] },
 ]
 
 export type Land = Omit<TerrainConfig, 'seed' | 'paths'>

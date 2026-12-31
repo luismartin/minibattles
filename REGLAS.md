@@ -86,6 +86,15 @@ Todo lo que se ha pedido para Minibattles. Cada regla tiene al menos una prueba 
 - **R98** Retirada: tras perder gente, y si allí son muchos menos, retrocede sin dar la espalda, hacia los suyos si los tiene detrás, y se desgasta menos. No es una huida ni cuenta como tal. Ante jinetes no lo intenta.
 - **R99** Reserva: la tropa que empieza detrás de otra de infantería la sigue a distancia, sin pelear, y acude entera donde la línea se abre.
 
+## Clima
+
+- **R100** El clima se elige junto al terreno: despejado, lluvia, barro, viento, niebla o tormenta (lluvia, barro y viento a la vez). Es el mismo para los dos bandos y no cambia durante la batalla. De partida está despejado, que no influye en nada. Hay ejemplos con su propio clima, y en la demostración sale al azar, más a menudo despejado.
+- **R101** El barro frena y cansa, más a los caballos y a las armaduras pesadas; los caminos siguen firmes. La lluvia embarra menos.
+- **R102** Con lluvia, los arcos pierden fuerza y puntería, las armas de pólvora fallan algunos disparos, y el fuego prende peor, se propaga menos y se apaga antes.
+- **R103** El viento desvía lo que vuela: mucho las flechas y casi nada las balas de cañón. Quien dispara lo corrige solo en parte. También lleva el fuego hacia donde sopla.
+- **R104** Con niebla solo se ve, y se dispara, de cerca. Quien no ve al enemigo avanza hacia él: nadie se queda perdido.
+- **R105** El clima se ve de un vistazo: lluvia, suelo embarrado, niebla, y estandartes, árboles y humo llevados por el viento. Con cualquiera se siguen distinguiendo los dos bandos.
+
 ## Arqueros
 
 - **R48** Los arqueros no dominan: en ejércitos mixtos no suelen quedar solo ellos. Las flechas pierden fuerza con la distancia.

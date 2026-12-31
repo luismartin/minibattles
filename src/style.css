@@ -65,6 +65,7 @@ input[type='color'] { width: 38px; height: 30px; padding: 2px; border: 1px solid
 .squad input { text-align: right; font-variant-numeric: tabular-nums; }
 .add { width: 100%; margin-top: 10px; }
 .land { display: grid; gap: 14px; }
+#weatherNote { margin: -8px 0 0; color: var(--mute); }
 .pair { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: end; }
 summary { min-height: 32px; display: flex; align-items: center; gap: 8px; cursor: pointer; }
 summary::after { content: '+'; margin-left: auto; font-size: 20px; }
