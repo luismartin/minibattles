@@ -644,12 +644,14 @@ describe('figuras de los soldados', () => {
     expect(r.getCenter(new THREE.Vector3()).distanceTo(l.getCenter(new THREE.Vector3()))).toBeGreaterThan(0.6)
   })
 
+  /** Lo que llevan de más, con cualquier detalle, oficiales (penacho y capa) y estandartes (paño y franja). */
+  const badges = () => mb.sim.rank.filter(Boolean).length * 2
   it('R39 R66 de lejos se quedan en cabeza y cuerpo, y de cerca solo llevan detalle los que se ven', () => {
     set($<HTMLSelectElement>('size'), '1'); set($<HTMLSelectElement>('preset'), '2')
     mb.view.unframe(); (mb.view as unknown as { goal: null }).goal = null
     mb.view.look.set(0, 0, 0)
     const n = mb.sim.n, count = (zoom: number) => { mb.view.setZoom(zoom); tick(16); return mesh('limbs').count }
-    expect(count(1)).toBe(n)
+    expect(count(1)).toBe(n + badges())
     const all = count(1.5), close = count(7)
     expect(all).toBeGreaterThan(n * 4)
     expect(close).toBeGreaterThan(n); expect(close).toBeLessThan(all * 0.6)
@@ -674,7 +676,7 @@ describe('figuras de los soldados', () => {
     const plain = pieces('figuras')
     $('start').click()
     const sim = mb.sim
-    expect(pieces('sencillo')).toBe(0)
+    expect(pieces('sencillo')).toBe(badges())
     expect(mesh('bodies').count).toBe(sim.n)
     expect(mb.sim).toBe(sim) // la batalla sigue siendo la misma
     $('back').click(); (mb.view as unknown as { goal: null }).goal = null
