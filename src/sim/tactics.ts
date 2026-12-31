@@ -1,10 +1,10 @@
 /**
  * Tácticas de grupo. Cada tropa de infantería con mando mira lo que tiene delante y decide sola: muro de escudos,
  * cuadro de picas, retirada ordenada o quedarse en reserva. Aquí se decide y se reparten los puestos; cómo va cada
- * soldado al suyo y cómo pelea desde él está en la simulación. Quien no ve a un jefe en su puesto no obedece.
+ * soldado al suyo y cómo pelea desde él está en la simulación. Quien no ve a un oficial en su puesto no obedece.
  */
 import { HALF_X, HALF_Z } from './board'
-import { isTight } from './formation'
+import { canTight, isTight } from './formation'
 import { St, type Sim } from './sim'
 import { WEAPONS } from './weapons'
 
@@ -54,8 +54,7 @@ export class Tactics {
     this.orders = sim.cfg.squads.map(() => null)
     this.rest = sim.cfg.squads.map(() => [0, 0, 0, 0, 0])
     sim.cfg.squads.forEach((q, k) => {
-      const i = first[k]
-      if (sim.cfg.tactics?.[q.team] !== false && q.lead && q.count >= FEW && !sim.mount[i] && WEAPONS[sim.weapon[i]].kind === 'melee') this.squads.push(k)
+      if (sim.cfg.tactics?.[q.team] !== false && q.lead && q.count >= FEW && canTight(q)) this.squads.push(k)
     })
     this.keepBack()
   }
@@ -83,10 +82,10 @@ export class Tactics {
     }
   }
 
-  /** Los que obedecen: en pie, con un jefe a la vista y con su arma. */
+  /** Los que obedecen: en pie, con un oficial a la vista y con su arma. */
   private men(k: number): number[] {
     const s = this.sim, out: number[] = []
-    for (let i = this.first[k]; i < this.first[k + 1]; i++) if (s.state[i] === St.Fight && s.led[i] > 0 && !s.air[i]) out.push(i)
+    for (let i = this.first[k]; i < this.first[k + 1]; i++) if (s.state[i] === St.Fight && s.ordered[i] && !s.air[i]) out.push(i)
     return out
   }
 
@@ -100,7 +99,7 @@ export class Tactics {
   /** Cada uno por su cuenta, como la tropa que son. */
   private dismiss(k: number) {
     const tight = isTight(this.sim.cfg.squads[k]) ? 1 : 0
-    for (let i = this.first[k]; i < this.first[k + 1]; i++) { this.post[i] = Tactic.None; this.sim.tight[i] = tight }
+    for (let i = this.first[k]; i < this.first[k + 1]; i++) { this.post[i] = Tactic.None; this.sim.tight[i] = this.sim.stray[i] ? 0 : tight }
   }
 
   private start(k: number, kind: Tactic, men: number[], x: number, z: number, h: number): Order {
@@ -156,7 +155,7 @@ export class Tactics {
     const s = this.sim, men = this.men(k), q = s.cfg.squads[k]
     let o = this.orders[k]
     if (men.length < FEW || s.winner >= 0) { if (o) this.drop(k); return }
-    const team = q.team, w = WEAPONS[s.weapon[this.first[k]]]
+    const team = q.team, w = WEAPONS.find(e => e.id === q.weapon)!
     let x = 0, z = 0, mated = 0, error = 0, idle = 0
     for (const i of men) {
       x += s.x[i]; z += s.z[i]
@@ -176,7 +175,7 @@ export class Tactics {
         continue
       }
       if (d < LOCAL) { foes += force; fx += (dx / d) * force; fz += (dz / d) * force }
-      if (m) { if (m.kind.id === 'horse' && arm.kind === 'melee' && d < 75) { horses++; hx += dx / d; hz += dz / d; nearest = Math.min(nearest, d) } }
+      if (m) { if (m.kind.id === 'horse' && !s.guide[j] && arm.kind === 'melee' && d < 75) { horses++; hx += dx / d; hz += dz / d; nearest = Math.min(nearest, d) } }
       else if (arm.kind === 'melee' && d < 26) foot++
       if (arm.kind === 'arc' && d < arm.range) bows++
       ax += dx / d / (d + 5); az += dz / d / (d + 5)
@@ -234,7 +233,7 @@ export class Tactics {
     if (n < o.size * 0.93) { o.x += (x - o.x) * 0.3; o.z += (z - o.z) * 0.3; this.line(o, men) } // cierran filas
   }
 
-  /** Ordena a los que ven a un jefe; los demás van por su cuenta. */
+  /** Ordena a los que ven a un oficial; los demás van por su cuenta. */
   private obey(k: number, o: Order, men: number[]) {
     this.dismiss(k)
     for (const i of men) {
@@ -272,8 +271,8 @@ export class Tactics {
       for (let i = this.first[k]; i < this.first[k + 1]; i++) wide = Math.max(wide, Math.abs((s.x[i] - me.x) * cs - (s.z[i] - me.z) * sn))
       let ahead = 0, back = Infinity
       mid.forEach((m, j) => {
-        const f = squads[j], i = this.first[j]
-        if (j === k || f.team !== q.team || s.mount[i] || WEAPONS[s.weapon[i]].kind !== 'melee') return
+        const f = squads[j]
+        if (j === k || f.team !== q.team || !canTight(f)) return
         const u = (m.x - me.x) * sn + (m.z - me.z) * cs, v = Math.abs((m.x - me.x) * cs - (m.z - me.z) * sn)
         if (u > 5 && u < 32 && v < wide + 6) { ahead += m.n; back = Math.min(back, u) }
       })
@@ -293,7 +292,7 @@ export class Tactics {
     const strips = new Map<number, { us: number; foes: number[]; through: number }>()
     let lead = 0, front = 0, start = 0, busy = 0
     s.cfg.squads.forEach((q, j) => {
-      if (j === k || q.team !== team || this.orders[j]?.kind === Tactic.Reserve || s.mount[this.first[j]] || WEAPONS[s.weapon[this.first[j]]].kind !== 'melee') return
+      if (j === k || q.team !== team || this.orders[j]?.kind === Tactic.Reserve || !canTight(q)) return
       start += q.count
     })
     const at = (j: number) => [(s.x[j] - o.x) * sn + (s.z[j] - o.z) * cs, (s.x[j] - o.x) * cs - (s.z[j] - o.z) * sn]

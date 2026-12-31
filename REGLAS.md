@@ -57,6 +57,7 @@ Todo lo que se ha pedido para Minibattles. Cada regla tiene al menos una prueba 
 - **R75** El marcador cuenta por separado los que están huyendo y los que ya han huido; sin escapatoria, solo los que están huyendo. Los huidos no siguen en pie: un ejército que escapa entero pierde, y el mensaje final dice cuántos escaparon.
 - **R28** Los arcos disparan a un ritmo pausado por defecto, y ese ritmo se puede regular.
 - **R41** La cadencia de todas las armas de disparo o lanzamiento (lanzas, fusiles, metralletas, granadas, bazookas, cañones...) se regula igual que la de los arcos.
+- **R112** Cuando quedan pocos enemigos, casi todos huyendo, y muchos amigos, no los persiguen todos: van quienes los tienen cerca, les disparan quienes los tienen a tiro, y de cada uno se encargan siempre los más próximos, para que la batalla acabe. Los demás se paran.
 
 ## Cuerpo a cuerpo
 
@@ -73,14 +74,16 @@ Todo lo que se ha pedido para Minibattles. Cada regla tiene al menos una prueba 
 
 ## Oficiales y estandartes
 
-- **R85** A cada tropa se le pueden dar oficiales y estandartes, uno de cada por cada 150 soldados. Mientras los ven en su puesto, los suyos se asustan y huyen menos, y los que huían se rehacen antes.
+- **R85** A cada tropa se le pueden dar oficiales y estandartes, uno de cada por cada 150 soldados. Mientras los ven en su puesto, los suyos se asustan y huyen menos, y los que huían se rehacen antes. El oficial anima bastante más que el estandarte.
 - **R86** Si un oficial o un estandarte cae o huye, los de su tropa que lo veían vacilan.
-- **R87** Con mando a la vista, los arqueros sin blanco limpio no se lanzan por su cuenta al cuerpo a cuerpo: guardan el puesto y, si asoma una retaguardia expuesta, avanzan todos juntos a por ella.
-- **R88** Se distinguen con cualquier detalle y también de lejos: el oficial, por el penacho dorado y la capa clara; el estandarte, por el asta y el paño de su bando.
+- **R87** Con un oficial a la vista, los arqueros sin blanco limpio no se lanzan por su cuenta al cuerpo a cuerpo: guardan el puesto y, si asoma una retaguardia expuesta, avanzan todos juntos a por ella.
+- **R88** Son dos figuras distintas, a unos metros una de otra, que se reconocen con cualquier detalle y también de lejos: el oficial, por el gran penacho y las charreteras doradas, la capa clara y el arma en alto; el portaestandarte, por el asta y el paño de su bando.
+- **R113** Solo el oficial mantiene la formación. Sin él, aunque ondee el estandarte, no hay tácticas de grupo, las filas se abren antes de chocar y, en formación cerrada, quienes luchan o se asustan van dejando su sitio. Si un oficial vuelve a estar a la vista, cierran filas.
+- **R114** En las tropas de 100 o más soldados a pie con espada, pica o fusil, el oficial va en un caballo blanco. No carga por su cuenta: sigue a los suyos algo por detrás del centro, se lo ve desde más lejos y se defiende si lo alcanzan. Si pierde el caballo, sigue mandando a pie.
 
 ## Tácticas de grupo
 
-- **R95** La infantería cuerpo a cuerpo con mando decide sola su táctica, según lo que tiene delante: muro, cuadro, retirada o reserva. Obedecen quienes ven al oficial o al estandarte; si los pierden, cada uno pelea por su cuenta. No cambia de táctica sin parar ni se queda formando.
+- **R95** La infantería cuerpo a cuerpo con mando decide sola su táctica, según lo que tiene delante: muro, cuadro, retirada o reserva. Obedecen quienes ven al oficial; si lo pierden, cada uno pelea por su cuenta. No cambia de táctica sin parar ni se queda formando.
 - **R96** Muro: con escudos, ante flechas, jinetes o infantería, cierra filas y avanza al paso con los escudos solapados. Paran más, también por el flanco, y aguantan mejor a un caballo, pero no protegen la espalda y las bombas hacen estragos.
 - **R97** Cuadro: ante la caballería, los piqueros forman un cuadro hueco con las picas hacia fuera por los cuatro lados y los jefes en medio. Si los jinetes no se acercan, lo deshacen.
 - **R98** Retirada: tras perder gente, y si allí son muchos menos, retrocede sin dar la espalda, hacia los suyos si los tiene detrás, y se desgasta menos. No es una huida ni cuenta como tal. Ante jinetes no lo intenta.

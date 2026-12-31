@@ -240,7 +240,7 @@ test.describe('capturas', () => {
     await matches(page, info, 'cansancio')
   })
 
-  for (const [level, zoom] of [['figuras', 5], ['vestidos', 7], ['sencillo', 1.6]] as const) test(`R88 el oficial y el estandarte entre su tropa, con el detalle «${level}»`, async ({ page }, info) => {
+  for (const [level, zoom] of [['figuras', 5], ['vestidos', 7], ['detallados', 9], ['sencillo', 1.6]] as const) test(`R88 el oficial y el estandarte entre su tropa, con el detalle «${level}»`, async ({ page }, info) => {
     await open(page, { still: true })
     await detail(page, level)
     await pose(page, 'Llanura', [
@@ -253,6 +253,15 @@ test.describe('capturas', () => {
       s.state[k] = 4; s.tilt[k] = s.ptilt[k] = Math.PI / 2
     })
     await matches(page, info, `mando-${level}`)
+  })
+
+  test('R114 el oficial de una tropa grande, en su caballo blanco, tras los suyos', async ({ page }, info) => {
+    await open(page, { still: true })
+    await detail(page, 'detallados')
+    await pose(page, 'Llanura', [{ team: 0, weapon: 'pica', count: 100, x: -20, z: 0, wide: 42, lead: true }, { team: 1, weapon: 'espada', count: 8, x: 40, z: 0, wide: 8 }], { zoom: 9, x: -14 })
+    await page.evaluate(() => { for (let k = 0; k < 90; k++) window.mb.sim.step() })
+    await put(page, () => {})
+    await matches(page, info, 'mando-a-caballo')
   })
 
   for (const [name, title, troops, seconds, zoom, x] of [

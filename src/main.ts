@@ -155,7 +155,7 @@ function squadRow(q: Squad) {
   return el('div', { className: 'squad' }, weapon, mount, plate, count, place, del,
     el('label', { className: 'check' }, shield, free ? 'Con escudo' : 'Sin mano libre para el escudo'),
     ranks ? el('label', { className: 'check' }, tight, 'En formación cerrada') : '',
-    led ? el('label', { className: 'check' }, lead, 'Con oficiales y estandartes') : '')
+    led ? el('label', { className: 'check', title: 'El oficial mantiene la formación y anima más que el estandarte. Desde 100 soldados con espada, pica o fusil, va a caballo.' }, lead, 'Con oficiales y estandartes') : '')
 }
 
 /** Redondea el trazo a mano alzada (dos pasadas de Chaikin). */

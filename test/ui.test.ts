@@ -401,6 +401,7 @@ describe('interfaz', () => {
   })
 
   it('R29 caballos y elefantes se eligen en el panel y llevan cuatro patas delgadas', () => {
+    mb.squads.forEach(q => { q.lead = false }) // sin el caballo del oficial de infantería
     const pick = () => all<HTMLSelectElement>('.team[data-t="0"] .squad select')[1]
     for (const [id, parts] of [['horse', 9], ['elephant', 14]] as const) {
       set(pick(), id)
@@ -691,13 +692,20 @@ describe('figuras de los soldados', () => {
       s.rank[0] = 1; const officer = draw(s, detail, look)
       s.rank[0] = 2; const banner = draw(s, detail, look)
       const top = (d: typeof plain) => { let y = 0; for (let k = 0; k < d.n.limbs; k++) y = Math.max(y, d.box(d.limbs, k).max.y); return y }
-      expect(officer.n.limbs, `${look} ${detail}`).toBe(plain.n.limbs + 2)
+      expect(officer.n.limbs, `${look} ${detail}`).toBe(plain.n.limbs + 3)
       expect(top(officer)).toBeGreaterThan(2.1)
       expect(banner.n.limbs).toBe(plain.n.limbs + 2); expect(banner.n.held).toBe(plain.n.held + 1)
       expect(top(banner)).toBeGreaterThan(3)
       s.state[0] = St.Dead; s.tilt[0] = s.ptilt[0] = Math.PI / 2
       expect(top(draw(s, detail, look))).toBeLessThan(Math.max(2.1, top(plain) + 0.01)) // al caer, el estandarte va al suelo
     }
+  })
+  it('R114 el caballo del oficial es blanco, y él se ve por encima de su tropa', () => {
+    const s = new Sim({ squads: [{ id: 1, team: 0, weapon: 'espada', count: 120, lead: true, rect: { x0: -10, x1: -4, z0: -10, z1: 10 } }, { id: 2, team: 1, weapon: 'espada', count: 4, mount: 'horse', rect: { x0: 10, x1: 14, z0: -8, z1: 8 } }], terrain: new Terrain(FLAT), friendlyFire: true, fleeRatio: 2, seed: 1 })
+    const m = new Float32Array(16 * 99), c = new Float32Array(3 * 99), n = drawBeasts(s, 1, s.terrain, [new THREE.Color(1, 0, 0), new THREE.Color(0, 0, 1)], m, c)
+    expect(n).toBe(5 * 9)
+    const bright = (k: number) => c[k * 27] + c[k * 27 + 1] + c[k * 27 + 2]
+    for (let k = 1; k < 5; k++) expect(bright(0)).toBeGreaterThan(bright(k) * 1.8)
   })
   it('R47 R66 el escudo va por delante, en el brazo contrario al del arma', () => {
     const s = pair('espada', { shield: true }); s.heading[0] = Math.PI / 2
@@ -714,8 +722,8 @@ describe('figuras de los soldados', () => {
     expect(r.getCenter(new THREE.Vector3()).distanceTo(l.getCenter(new THREE.Vector3()))).toBeGreaterThan(0.6)
   })
 
-  /** Lo que llevan de más, con cualquier detalle, oficiales (penacho y capa), estandartes (paño y franja) y armaduras (casco, y con la pesada también peto). */
-  const badges = () => mb.sim.rank.filter(Boolean).length * 2 + mb.sim.armor.reduce((s, a) => s + a, 0)
+  /** Lo que llevan de más, con cualquier detalle, oficiales (penacho, charreteras y capa), estandartes (paño y franja) y armaduras (casco, y con la pesada también peto). */
+  const badges = () => mb.sim.rank.reduce((s, r) => s + [0, 3, 2][r], 0) + mb.sim.armor.reduce((s, a) => s + a, 0)
   it('R39 R66 de lejos se quedan en cabeza y cuerpo, y de cerca solo llevan detalle los que se ven', () => {
     set($<HTMLSelectElement>('size'), '1'); set($<HTMLSelectElement>('preset'), '2')
     mb.view.unframe(); (mb.view as unknown as { goal: null }).goal = null

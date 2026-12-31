@@ -14,7 +14,7 @@ export const FINE = 54, TRIMS = 56
 /** Objetos en las manos: el arma y, con el arco, la flecha; y el asta de quien lleva el estandarte. */
 export const HELD = 3
 
-/** Capa del oficial, y su penacho y las franjas del estandarte. */
+/** Capa del oficial, y su penacho, sus charreteras y las franjas del estandarte. */
 const CAPE: RGB = [0.85, 0.83, 0.78], GOLD: RGB = [0.9, 0.55, 0.08]
 /** Rodilleras gastadas y suelas. */
 const KNEE: RGB = [0.1, 0.075, 0.05], SOLE: RGB = [0.025, 0.02, 0.018], CORD: RGB = [0.8, 0.76, 0.66]
@@ -286,9 +286,11 @@ export function drawSoldiers(sim: Sim, a: number, T: Terrain, colors: THREE.Colo
     // Vestido y de cerca, la armadura es parte de la ropa; si no, un casco de acero, y con la pesada también peto.
     if (sim.armor[i] && !(full && wear)) { tint(STEEL); block(out.limbs, limbs++, 0, TRUNK + HEAD * 0.86, 0, 0, nod, bar ? 0.66 : 0.4, 0.2, bar ? 0.46 : 0.4) }
     if (sim.armor[i] === 2 && !(close && full)) { tint(STEEL); block(out.limbs, limbs++, 0, 0.38, 0, 0, 0, full ? 0.54 : 0.65, 0.38, full ? 0.36 : bar ? 0.46 : 0.4) }
-    if (sim.rank[i] === 1) { // el oficial: penacho dorado y capa clara, que se ven de lejos
+    const officer = sim.rank[i] === 1
+    if (officer) { // penacho y charreteras doradas y capa clara, que se ven de lejos
       const top = TRUNK + HEAD
-      tint(GOLD); block(out.limbs, limbs++, 0, top + 0.2, -0.04, 0, nod, 0.14, 0.42, bar ? 0.5 : 0.42)
+      tint(GOLD); block(out.limbs, limbs++, 0, top + (full ? 0.28 : 0.38), -0.04, 0, nod, full ? 0.17 : 0.26, full ? 0.58 : 0.8, full ? 0.6 : 0.85)
+      tint(GOLD); block(out.limbs, limbs++, 0, TRUNK - 0.04, 0, 0, 0, bar ? 0.8 : 0.78, 0.13, bar ? 0.46 : 0.38)
       tint(CAPE); block(out.limbs, limbs++, 0, 0.2, -THICK / 2 - 0.12, 0, 0.12 + v * 0.35, 0.66, 1, 0.07)
     } else if (sim.rank[i] === 2) {
       if (fallen) { // el asta, por tierra con su paño
@@ -355,6 +357,7 @@ export function drawSoldiers(sim: Sim, a: number, T: Terrain, colors: THREE.Colo
       else if (!duel && sim.tactics.post[i] === Tactic.Square) dip = -0.12 - (i % 3) * 0.07
     } else if (melee) {
       if (wl && !hit && sim.tactics.post[i] === Tactic.Retreat) { rx = RIGHT * 0.24; ry = 0.36; rz = 0.42; dip = -0.2 } // retrocede con el arma por delante
+      else if (wl && officer && !hit && !duel && s === St.Fight) { rx = RIGHT * 0.34; ry = 1.02 + Math.sin(time * 2 + i) * 0.03; rz = 0.2; dip = -1.3 } // el oficial manda con el arma en alto
       else if (wl) { rx = RIGHT * 0.36; ry = 0.55 - hit * 0.25; rz = 0.3 + hit * 0.3; dip = -0.9 + hit * 1.3 }
       else if (hit) { rx = RIGHT * 0.2; ry = 0.5; rz = 0.3 + hit * 0.35; lx = LEFT * 0.2; ly = 0.45; lz = 0.3 }
     } else if (w.engine) { // manos en la pieza; con el tiro, se tapa los oídos
