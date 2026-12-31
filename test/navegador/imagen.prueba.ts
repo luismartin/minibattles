@@ -40,16 +40,16 @@ test('R13 R66 en pantalla cada bando es del color elegido, de cerca y de lejos',
   }
 })
 
-/** Cada cosa que pasa en la simulación tiene que verse: se compara la imagen con ella y sin ella. */
+/** Cada cosa que pasa en la simulación tiene que verse: se compara la imagen con ella y sin ella. `least`: zonas que tienen que cambiar, algo más de la mitad de las que cambian hoy. */
 const SEEN: [rule: string, what: string, least: number, add: () => void][] = [
-  ['R18', 'una flecha en el aire', 2, () => { const { sim } = window.mb; sim.shots = 1; sim.sx[0] = 0; sim.sy[0] = 4; sim.sz[0] = 0; sim.svx[0] = 14; sim.svy[0] = 6; sim.sweapon[0] = 5 }],
-  ['R18', 'una flecha clavada', 1, () => { window.mb.sim.stuck.push({ x: 0, y: 0, z: 0, vx: 9, vy: -9, vz: 0, weapon: 5 }) }],
-  ['R24', 'una explosión', 60, () => { window.mb.sim.blasts.push({ x: 0, y: 0, z: 0, r: 5 }); window.mb.view.render(window.mb.sim, 1, 0.12) }],
-  ['R19', 'la traza de una bala', 5, () => { window.mb.sim.tracers.push({ x: -4, y: 1.4, z: 0, tx: 4, ty: 1.4, tz: 0 }) }],
-  ['R58', 'el fuego en el suelo', 6, () => { window.mb.sim.blazes.push({ x: 0, y: 0, z: 0, r: 2.5, prop: null, left: 5, life: 9, hp: 0, team: 0 }) }],
-  ['R60', 'una pieza abandonada', 30, () => { window.mb.sim.relics.push({ weapon: 12, x: 0, z: 0, yaw: 1 }) }],
-  ['R15', 'el contorno del rectángulo que se dibuja', 20, () => { window.mb.view.setOutline({ x0: -4, z0: -4, x1: 4, z1: 4 }) }],
-  ['R07', 'el trazo del camino que se dibuja', 10, () => { window.mb.view.setTrace([{ x: -5, z: 0 }, { x: 5, z: 0 }]) }],
+  ['R18', 'una flecha en el aire', 14, () => { const { sim } = window.mb; sim.shots = 1; sim.sx[0] = 0; sim.sy[0] = 4; sim.sz[0] = 0; sim.svx[0] = 14; sim.svy[0] = 6; sim.sweapon[0] = 5 }],
+  ['R18', 'una flecha clavada', 10, () => { window.mb.sim.stuck.push({ x: 0, y: 0, z: 0, vx: 9, vy: -9, vz: 0, weapon: 5 }) }],
+  ['R24', 'una explosión', 800, () => { window.mb.sim.blasts.push({ x: 0, y: 0, z: 0, r: 5 }); window.mb.view.render(window.mb.sim, 1, 0.12) }],
+  ['R19', 'la traza de una bala', 60, () => { window.mb.sim.tracers.push({ x: -4, y: 1.4, z: 0, tx: 4, ty: 1.4, tz: 0 }) }],
+  ['R58', 'el fuego en el suelo', 200, () => { window.mb.sim.blazes.push({ x: 0, y: 0, z: 0, r: 2.5, prop: null, left: 5, life: 9, hp: 0, team: 0 }) }],
+  ['R60', 'una pieza abandonada', 230, () => { window.mb.sim.relics.push({ weapon: 12, x: 0, z: 0, yaw: 1 }) }],
+  ['R15', 'el contorno del rectángulo que se dibuja', 160, () => { window.mb.view.setOutline({ x0: -4, z0: -4, x1: 4, z1: 4 }) }],
+  ['R07', 'el trazo del camino que se dibuja', 50, () => { window.mb.view.setTrace([{ x: -5, z: 0 }, { x: 5, z: 0 }]) }],
 ]
 for (const [rule, what, least, add] of SEEN) test(`${rule} se ve ${what}`, async ({ page }) => {
   await open(page, { still: true })

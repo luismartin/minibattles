@@ -508,6 +508,25 @@ describe('vista y táctica', () => {
     expect(surprises).toBeGreaterThan(5)
   })
 
+  it('R35 el primer golpe desde un escondite no falla; de frente y a la vista, a veces sí', () => {
+    const blows = (ambush: number) => {
+      let hit = 0, surprises = 0
+      for (let seed = 1; seed <= 40; seed++) {
+        const s = battle(['espada', 1], ['espada', 1], { seed })
+        s.x[0] = 0; s.x[1] = 1.5; s.z.fill(0); s.heading[0] = Math.PI / 2; s.heading[1] = -Math.PI / 2
+        s.ambush[0] = ambush
+        ;(s as unknown as { strike(i: number, t: number, w: object, nx: number, nz: number): void }).strike(0, 1, WEAPONS.find(w => w.id === 'espada')!, 1, 0)
+        if (s.hp[1] < 100) hit++
+        surprises += s.surprises
+        expect(s.ambush[0]).toBe(0) // solo vale para el primero
+      }
+      return { hit, surprises }
+    }
+    expect(blows(1)).toEqual({ hit: 40, surprises: 40 })
+    const open = blows(0)
+    expect(open.surprises).toBe(0); expect(open.hit).toBeLessThan(35)
+  })
+
   it('R36 quien huye se esconde si tiene dónde', () => {
     const { terrain, h } = wall(), s = battle(['espada', 1], ['punos', 1], { terrain })
     const side = h.x > 0 ? 1 : -1 // el enemigo, del lado del centro
@@ -871,6 +890,33 @@ describe('caballería e infantería', () => {
     expect(shock('espada', true)).toBeLessThan(open)
   })
 
+  /** Un jinete contra un infante, sin que nadie dé golpes: solo cuenta el encontronazo. */
+  const crash = (weapon: string, shield = false) => {
+    let hurt = 0, thrown = 0, stopped = 0, speared = 0
+    for (let seed = 1; seed <= 40; seed++) {
+      const s = new Sim({ squads: [{ ...squad(0, 'espada', 1), mount: 'horse' }, { ...squad(1, weapon, 1), shield }], friendlyFire: false, fleeRatio: 9, seed }), b = s.beasts[0]
+      s.x[0] = b.x = -14; s.z[0] = b.z = 0; s.x[1] = 4; s.z[1] = 0
+      const hp = b.hp
+      for (let t = 0; t < 6 && s.hp[1] === 100 && !s.lunge[1]; t += DT) { s.cool.fill(9); s.step() }
+      if (s.hp[1] < 100) hurt++
+      if (s.state[1] === St.Fight && s.timer[1] > 0) thrown++
+      if (s.lunge[1] && s.hp[1] === 100) stopped++
+      if (b.hp < hp) speared++
+    }
+    return { hurt, thrown, stopped, speared }
+  }
+  it('R50 el caballo, por sí solo, hiere y tira al suelo a quien arrolla', () => {
+    const c = crash('punos')
+    expect(c.hurt).toBeGreaterThan(30); expect(c.thrown).toBeGreaterThan(10)
+    expect(c.stopped).toBe(0); expect(c.speared).toBe(0)
+  })
+  it('R51 el caballo se ensarta en la pica bien plantada, y el escudo a veces aguanta el encontronazo', () => {
+    expect(crash('pica').speared).toBeGreaterThan(25)
+    const c = crash('punos', true)
+    expect(c.stopped).toBeGreaterThan(5); expect(c.stopped).toBeLessThan(25)
+    expect(c.speared).toBe(0)
+  })
+
   it('R51 el jinete gana casi siempre a un infante, y a muchos más; las picas lo frenan', () => {
     let won = 0
     for (let seed = 1; seed <= 40; seed++) {
@@ -947,6 +993,21 @@ describe('escondites', () => {
     for (let t = 0; t < 2; t += DT) { hold(x, z); left ||= !s.cover[0] }
     expect(left).toBe(true)
     expect(Math.hypot(s.x[0] - x, s.z[0] - z)).toBeGreaterThan(6)
+  })
+
+  it('R54 quien acechaba y es descubierto sin otro sitio donde meterse sale a luchar', () => {
+    const terrain = new Terrain({ seed: 6, relief: 0, trees: 0, rocks: 40, houses: 0 }), p = terrain.props.find(p => p.r > 1.6 && Math.abs(p.x) < 30 && Math.abs(p.z) < 25)!
+    const lurk = (foeX: number, foeZ: number) => {
+      const s = battle(['espada', 1], ['punos', 1], { terrain })
+      s.x[0] = s.denX[0] = p.x; s.z[0] = s.denZ[0] = p.z + p.r + 1
+      s.cover[0] = p; s.settled[0] = 1; Object.assign(s, { lurk: s.hp.slice().fill(99), shifts: s.team.slice().fill(4) })
+      for (let t = 0; t < 1.5; t += DT) { s.x[1] = foeX; s.z[1] = foeZ; s.step() }
+      return s
+    }
+    expect(lurk(p.x, p.z - p.r - 9).cover[0], 'la roca lo tapa: sigue al acecho').toBe(p)
+    const s = lurk(p.x + 10, p.z + p.r + 1)
+    expect(s.cover[0], 'a la vista').toBe(null)
+    expect(s.x[0]).toBeGreaterThan(p.x + 0.5); expect(s.state[0]).toBe(St.Fight)
   })
 })
 
