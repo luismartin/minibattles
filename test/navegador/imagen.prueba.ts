@@ -189,6 +189,22 @@ test.describe('capturas', () => {
     await matches(page, info, `mando-${level}`)
   })
 
+  for (const [name, title, troops, seconds, zoom, x] of [
+    ['muro', 'R96 el muro de escudos avanza bajo las flechas', [{ team: 0, weapon: 'espada', count: 90, x: -30, z: 0, wide: 30, shield: true, lead: true }, { team: 1, weapon: 'arco', count: 60, x: 25, z: 0, wide: 30 }], 9, 3.4, -16],
+    ['cuadro', 'R97 el cuadro de picas espera a la caballería', [{ team: 0, weapon: 'pica', count: 110, x: -10, z: 0, wide: 20, lead: true }, { team: 1, weapon: 'espada', count: 45, x: 42, z: 0, wide: 50, mount: 'horse' }], 4.5, 3.4, -4],
+    ['retirada', 'R98 la retirada se hace de cara al enemigo, con el arma por delante', [{ team: 0, weapon: 'espada', count: 150, x: -16, z: 0, wide: 36, lead: true }, { team: 0, weapon: 'arco', count: 80, x: -38, z: 0, wide: 36 }, { team: 1, weapon: 'espada', count: 240, x: 16, z: 0, wide: 46 }], 0, 3, -14],
+    ['reserva', 'R99 la reserva aguarda detrás de la línea', [{ team: 0, weapon: 'espada', count: 120, x: -12, z: 0, wide: 45, lead: true }, { team: 0, weapon: 'pica', count: 50, x: -24, z: 0, wide: 22, lead: true }, { team: 1, weapon: 'espada', count: 130, x: 12, z: 0, wide: 45 }], 6, 2.8, -10],
+  ] as [string, string, Troop[], number, number, number][]) test(title, async ({ page }, info) => {
+    await open(page, { still: true })
+    await pose(page, 'Llanura', troops, { zoom, x })
+    await page.evaluate(seconds => {
+      const s = window.mb.sim
+      // La retirada no tiene hora fija: se busca el momento.
+      for (let k = 0; k < (seconds || 60) * 30; k++) { s.step(); if (!seconds && s.tactics.orders[0]?.kind === 3 && s.time - s.tactics.orders[0].since > 5) break }
+    }, seconds)
+    await matches(page, info, `tactica-${name}`)
+  })
+
   test('R94 sin armadura, con ligera y con pesada, vestidos', async ({ page }, info) => {
     await open(page, { still: true })
     await detail(page, 'vestidos')

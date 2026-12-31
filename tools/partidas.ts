@@ -23,6 +23,23 @@ export const ARMIES: Record<string, [Troop[], Troop[]]> = (() => {
     'mando 200 espadas con / 210 sin': [[['espada', 200, undefined, false, LED]], [['espada', 210]]],
     'mando 200 espadas con / 220 sin': [[['espada', 200, undefined, false, LED]], [['espada', 220]]],
     'mando 100 picas + 150 espadas + 100 arcos con / sin': [[['pica', 100, undefined, false, LED], ['espada', 150, undefined, false, LED], ['arco', 100, undefined, false, LED]], [['pica', 100], ['espada', 150], ['arco', 100]]],
+    'táctica muro: 200 escudos / 260 arcos': [[['espada', 200, undefined, true, LED]], [['arco', 260]]],
+    'táctica muro: 200 escudos / 280 espadas': [[['espada', 200, undefined, true, LED]], [['espada', 280]]],
+    'táctica muro: 200 escudos / 100 jinetes': [[['espada', 200, undefined, true, LED]], [['espada', 100, 'horse']]],
+    'táctica muro: 200 escudos / 5 cañones y 120 espadas': [[['espada', 200, undefined, true, LED]], [['canon-granada', 5], ['espada', 120]]],
+    'táctica muro: 200 escudos / 30 granaderos y 80 espadas': [[['espada', 200, undefined, true, LED]], [['granada', 30], ['espada', 80]]],
+    'táctica muro cerrado: 200 escudos / 280 espadas': [[['espada', 200, undefined, true, { lead: true, tight: true }]], [['espada', 280]]],
+    'táctica muro: 200 escudos / 360 espadas': [[['espada', 200, undefined, true, LED]], [['espada', 360]]],
+    'táctica muro: 200 escudos / 200 escudos': [[['espada', 200, undefined, true, LED]], [['espada', 200, undefined, true, LED]]],
+    'táctica muro: 200 garrotes con escudo / 200 espadas': [[['garrote', 200, undefined, true, LED]], [['espada', 200]]],
+    'táctica cuadro: 120 picas / 100 jinetes': [[['pica', 120, undefined, false, LED]], [['espada', 100, 'horse']]],
+    'táctica cuadro: 90 picas / 100 jinetes': [[['pica', 90, undefined, false, LED]], [['espada', 100, 'horse']]],
+    'táctica cuadro: 150 picas / 60 jinetes y 90 arcos': [[['pica', 150, undefined, false, LED]], [['espada', 60, 'horse'], ['arco', 90]]],
+    'táctica retirada: 150 espadas + 100 arcos / 250 espadas': [[['espada', 150, undefined, false, LED], ['arco', 100]], [['espada', 250]]],
+    'táctica retirada: 200 espadas / 220 espadas': [[['espada', 200, undefined, false, LED]], [['espada', 220]]],
+    'táctica reserva: 150 + 100 espadas / 250 espadas': [[['espada', 150, undefined, false, LED], ['espada', 100, undefined, false, LED]], [['espada', 250, undefined, false, LED]]],
+    'táctica reserva: 200 + 80 espadas + 80 arcos, iguales': [[['espada', 200, undefined, false, LED], ['espada', 80, undefined, false, LED], ['arco', 80, undefined, false, LED]], [['espada', 200, undefined, false, LED], ['espada', 80, undefined, false, LED], ['arco', 80, undefined, false, LED]]],
+    'táctica mixto con todo': [[['pica', 80, undefined, false, LED], ['espada', 150, undefined, true, LED], ['espada', 60, undefined, false, LED], ['espada', 40, 'horse', false, LED], ['arco', 80, undefined, false, LED]], [['pica', 80, undefined, false, LED], ['espada', 150, undefined, true, LED], ['espada', 60, undefined, false, LED], ['espada', 40, 'horse', false, LED], ['arco', 80, undefined, false, LED]]],
     'armadura 200 espadas con ligera / 200 sin': [[['espada', 200, undefined, false, LIGHT]], [['espada', 200]]],
     'armadura 200 espadas con pesada / 200 sin': [[['espada', 200, undefined, false, HEAVY]], [['espada', 200]]],
     'armadura 200 espadas con ligera / 210 sin': [[['espada', 200, undefined, false, LIGHT]], [['espada', 210]]],
@@ -66,7 +83,7 @@ export function play(army: string, land: string, scale: number, seed: number) {
   let r = seed
   // La mitad de las partidas, en líneas enfrentadas; la otra mitad, colocadas al azar.
   if (seed % 2) squads = randomLayout(squads, () => (r = (r * 16807) % 2147483647) / 2147483647)
-  const s = new Sim({ squads, terrain, friendlyFire: seed % 4 < 2, fleeRatio: 2, escape: process.env.HUIDA !== 'no', seed, pauses: process.env.ARCO ? { arco: +process.env.ARCO } : undefined })
+  const s = new Sim({ squads, terrain, tactics: deciding(), friendlyFire: seed % 4 < 2, fleeRatio: 2, escape: process.env.HUIDA !== 'no', seed, pauses: process.env.ARCO ? { arco: +process.env.ARCO } : undefined })
   // Bajas (dejar de luchar) por proyectil y cuerpo a cuerpo.
   const u = s as unknown as { hurt(...a: unknown[]): void }, hurt = u.hurt.bind(s), downs = { shot: 0, hand: 0 }
   u.hurt = (...h) => { const i = h[0] as number, was = s.state[i]; hurt(...h); if (was < St.Wounded && s.state[i] >= St.Wounded) downs[h[5] ? 'shot' : 'hand']++ }
@@ -81,12 +98,15 @@ export function play(army: string, land: string, scale: number, seed: number) {
   return { army, land, scale, seed, winner: s.winner, time: Math.round(s.time), start, left, gone, downs }
 }
 
+/** Con TACTICAS=A, B o no, solo deciden tácticas las tropas de ese bando, o ninguna. */
+function deciding(): [boolean, boolean] | undefined { const who = process.env.TACTICAS; return who ? [who === 'A', who === 'B'] : undefined }
+
 export const SHOWS = KINDS.map(k => k.name)
 /** Una batalla de la demostración. `margin`: parte del ejército vencedor que sigue en pie; `first`: si gana el primero de su lista. */
 export function playShow(kind: number, most: number, seed: number) {
   let r = seed * 7919 + kind * 104729 + 1
   const rnd = () => { r = (r + 0x6d2b79f5) | 0; let t = Math.imul(r ^ (r >>> 15), r | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
-  const show = stage(KINDS[kind], most, rnd), g = show.ground, a = show.scale ** 2, s = new Sim({ squads: show.squads, terrain: new Terrain({ seed: show.seed, relief: g.relief, trees: Math.round(g.trees * a), rocks: Math.round(g.rocks * a), houses: Math.round(g.houses * a) }), ...show.rules, seed })
+  const show = stage(KINDS[kind], most, rnd), g = show.ground, a = show.scale ** 2, s = new Sim({ squads: show.squads, terrain: new Terrain({ seed: show.seed, relief: g.relief, trees: Math.round(g.trees * a), rocks: Math.round(g.rocks * a), houses: Math.round(g.houses * a) }), ...show.rules, tactics: deciding(), seed })
   while (s.winner < 0 && s.time < LIMIT) { s.step(); s.tracers.length = s.stuck.length = s.blasts.length = s.wrecks.length = 0 }
   const c = s.winner === 0 || s.winner === 1 ? s.counts[s.winner] : null
   return { kind: show.kind, plan: show.plan, land: show.land, scale: show.scale, arms: show.squads.map(q => q.weapon), n: s.n, winner: s.winner, first: s.winner === show.squads[0].team, time: s.time, margin: c ? (c.fight + c.flee) / c.start : 0 }

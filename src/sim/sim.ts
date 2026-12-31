@@ -6,6 +6,7 @@ import { ARMOR } from './armor'
 import { BOARD, CELL, COLS, HALF_X, HALF_Z, ROWS } from './board'
 import { armorOf, canLead, formation, gapOf, isTight, leaders, type Squad } from './formation'
 import { MOUNTS, type Beast } from './mounts'
+import { Tactic, Tactics } from './tactics'
 import { cross, FLAT, inside, LOOKAHEAD, rayHit, settle, Terrain, tIn, type Prop, topAt } from './terrain'
 import { KNIFE, WEAPONS, weaponIndex, type Weapon } from './weapons'
 
@@ -21,6 +22,8 @@ export interface BattleConfig {
   fleeRatio: number
   /** ¿Escapa quien huye y alcanza el borde del tablero? Sin indicar, sí. */
   escape?: boolean
+  /** ¿Deciden las tropas con mando tácticas de grupo? Por bando; sin indicar, sí. Sirve para medir lo que aportan. */
+  tactics?: [boolean, boolean]
   seed?: number
   /** Segundos entre disparos (o ráfagas) por arma; las que falten usan los de la tabla de armas. */
   pauses?: Record<string, number>
@@ -83,6 +86,9 @@ const NEARMISS = 1.8
 const SHOCK = 2.2
 const RECOVER = 3.5
 const CROUCH = { slow: 0.6, low: 0.6 }
+/** En el muro: cuánto más paran los escudos solapados, cuánto aguantan el choque de un caballo y qué parte del desgaste de un duelo dejan pasar. Quien se retira cediendo terreno se desgasta menos. */
+const WALL = { block: 1.5, horse: 0.55, press: 0.6 }
+const YIELD = 0.75
 /** Lado de cada zona en que se compara dónde sobra gente y dónde falta, y hasta dónde se acude a ayudar. */
 const ZONE = 8
 const RELIEF = 50
@@ -209,6 +215,7 @@ export class Sim {
   private readonly bhead = [0, 1].map(() => new Int32Array(this.bcols * Math.ceil(ROWS / BLOCK)))
   private readonly bnext: Int32Array
   /** Oficial (1), portaestandarte (2) o soldado raso (0); y cuánto lo sostienen los que ve: 0,5 por un oficial y otro tanto por un estandarte. */
+  readonly tactics: Tactics
   readonly rank: Uint8Array; readonly led: Float32Array
   /** Armadura de cada uno, como posición en `ARMOR`. */
   readonly armor: Uint8Array
@@ -291,6 +298,7 @@ export class Sim {
     this.first.push(n)
     this.command()
     this.counts = this.count()
+    this.tactics = new Tactics(this, this.first)
   }
 
   /** Cambia la cadencia de un arma en plena batalla: lo que le falta a cada soldado para disparar se acorta o alarga en proporción. */
@@ -345,6 +353,7 @@ export class Sim {
     this.buildGrid()
     if (this.tick % 15 === 0) { this.countGuests(); this.findFray(); this.relieve() }
     if (this.tick % 10 === 1) this.pacing()
+    this.tactics.step(DT)
     if (this.winner < 0) { this.morale(); if (this.tick % 10 === 5) this.spread(10 * DT) }
     // Unos pasos en un orden y otros en el contrario: si no, el bando que mueve primero tendría ventaja. No vale alternar sin más, porque lo que ocurre cada diez pasos caería siempre en el mismo.
     for (let k = 0; k < this.n; k++) { const i = (this.tick + Math.floor(this.tick / 10)) & 1 ? k : this.n - 1 - k; if (this.state[i] < St.Dead || this.air[i]) this.unit(i) }
@@ -746,7 +755,7 @@ export class Sim {
         // Mejor el que sigue a la vista que otro algo más cercano pero tapado.
         if (!this.seen[i] && saw && this.state[old] < St.Dying) { t = old; this.seen[i] = 1 }
         if (this.seen[i]) { this.spotted[t] = this.time; this.spotter[t] = i }
-        this.plan(i, t, Math.hypot(this.x[t] - this.x[i], this.z[t] - this.z[i]))
+        if (!this.tactics.post[i]) this.plan(i, t, Math.hypot(this.x[t] - this.x[i], this.z[t] - this.z[i]))
       }
       if (t !== this.second[i]) this.second[i] = -1
       this.target[i] = t
@@ -912,8 +921,8 @@ export class Sim {
     let w = WEAPONS[this.weapon[i]]
     const nx = dx / d, nz = dz / d
     const m = this.mount[i], swift = Math.hypot(this.vx[i], this.vz[i])
-    // Un animal lanzado mira hacia donde corre.
-    this.turn(i, m && swift > 1.5 ? Math.atan2(this.vx[i], this.vz[i]) : Math.atan2(dx, dz))
+    // Un animal lanzado mira hacia donde corre; en formación, cada uno mira hacia donde le toca.
+    if (!this.tactics.post[i]) this.turn(i, m && swift > 1.5 ? Math.atan2(this.vx[i], this.vz[i]) : Math.atan2(dx, dz))
     // Hueco real entre los cuerpos, descontando lo que abultan las monturas.
     const gap = Math.max(0.01, d - this.bulk[i] - this.bulk[t])
     const close = w.kind !== 'melee' && gap < 1.6
@@ -953,6 +962,7 @@ export class Sim {
         posted = true
       }
     }
+    if (this.tactics.post[i] && this.drill(i, t, w, gap, nx, nz)) return
     if (this.errand[i] === t) { // acude a otra lucha, colándose entre las parejas que encuentre
       const s = this.veer[i] * 0.8, k = s ? 0.6 : 1
       this.open[i] = 1
@@ -1043,6 +1053,23 @@ export class Sim {
     this.spent(i, w)
   }
 
+  /** Está en formación: ocupa su puesto y pelea desde él, sin salir a perseguir a nadie. Falso si ya no le vale. */
+  private drill(i: number, t: number, w: Weapon, gap: number, nx: number, nz: number): boolean {
+    const kind = this.tactics.post[i]
+    if (w.kind !== 'melee') return false
+    const [x, z, h] = this.tactics.spot(i), dx = x - this.x[i], dz = z - this.z[i], d = Math.hypot(dx, dz)
+    if (this.mount[t] || !this.able(t)) {
+      if (gap <= w.range && this.cool[i] <= 0) { this.strike(i, t, w, nx, nz); return true }
+    } else if (gap < w.range + 1.5 && (this.second[i] === t || this.crowd[t] < 2) && this.hand(i, t, w, gap, nx, nz)) return true
+    // Con el enemigo encima se le planta cara; si no, se mira adonde mira la formación.
+    const run = d > 2.5 && kind !== Tactic.Retreat
+    this.turn(i, gap < 3.5 ? Math.atan2(nx, nz) : run ? Math.atan2(dx, dz) : h)
+    const [mx, mz] = this.tactics.drift(i), steady = Math.hypot(mx, mz)
+    if (d < 0.25) this.walk(i, steady ? mx / steady : 0, steady ? mz / steady : 0, steady)
+    else this.walk(i, dx / d, dz / d, Math.min(kind === Tactic.Reserve ? 3 : kind === Tactic.Retreat ? 3.2 : 4.4, steady + d * 1.5), d)
+    return true
+  }
+
   // ---------------------------------------------------------------- a por la retaguardia
 
   /** Va a por un enemigo despejado, y con él los tiradores de su tropa que tampoco tienen un tiro limpio. */
@@ -1074,11 +1101,11 @@ export class Sim {
     for (let i = 0; i < this.n; i++) {
       if (this.state[i] !== St.Fight) { this.waited[i] = 0; continue }
       if (this.mate[i] >= 0) this.errand[i] = -1
-      const e = this.errand[i], hand = WEAPONS[this.weapon[i]].kind === 'melee', c = zone(i)
+      const e = this.errand[i], hand = WEAPONS[this.weapon[i]].kind === 'melee' && this.tactics.post[i] !== Tactic.Reserve, c = zone(i)
       if (hand) men[this.team[i]][e >= 0 ? zone(e) : c]++ // quien va de camino ya cuenta en su destino
       all[this.team[i]][c]++
       if (this.mate[i] >= 0) { duels[c] += 0.5; if (!this.mount[i]) (foes[c] ??= []).push(i) }
-      const t = this.target[i], idle = hand && !this.mount[i] && !this.tight[i] && !this.cover[i] && e < 0 && this.mate[i] < 0 && this.second[i] < 0 && t >= 0 && Math.hypot(this.x[t] - this.x[i], this.z[t] - this.z[i]) < 16
+      const t = this.target[i], idle = hand && !this.tactics.post[i] && !this.mount[i] && !this.tight[i] && !this.cover[i] && e < 0 && this.mate[i] < 0 && this.second[i] < 0 && t >= 0 && Math.hypot(this.x[t] - this.x[i], this.z[t] - this.z[i]) < 16
       this.waited[i] = idle ? this.waited[i] + 15 * DT : 0
       if (this.waited[i] > 2) spare.push(i)
     }
@@ -1254,7 +1281,11 @@ export class Sim {
   }
 
   /** Quita guardia; el escudo aguanta mucho más, si el golpe viene de frente. */
-  private wear(i: number, amount: number, side = 0) { this.guard[i] -= this.shield[i] && !side ? amount * SHIELD : amount * ANGLE.wear[side] }
+  private wear(i: number, amount: number, side = 0) {
+    if (this.tactics.post[i] === Tactic.Retreat) amount *= YIELD
+    // En el muro se pelea apretado: el escudo tapa, pero apenas queda sitio para apartarse.
+    this.guard[i] -= this.shield[i] && !side ? amount * (this.tactics.post[i] === Tactic.Wall ? WALL.press : SHIELD) : amount * ANGLE.wear[side]
+  }
 
   /** `i` gana un lance a `t`: le abre la guardia y, si ya no le queda, lo alcanza. */
   private foil(i: number, t: number, nx: number, nz: number, force = 1) {
@@ -1274,7 +1305,9 @@ export class Sim {
     const lead = Math.min(i, p), off = Math.max(-1.6, Math.min(1.6, (d - this.spacing(i, p)) * 2.5)), free = !this.tight[i] && !this.tight[p]
     // En orden abierto las parejas dan vueltas y acaban cambiando de lado; en formación, apenas se mueven.
     const orbit = free ? (lead % 2 ? 0.55 : -0.55) : Math.sin(this.time * 0.6 + lead) * 0.45
-    const mx = nx * off + nz * orbit, mz = nz * off - nx * orbit, v = Math.hypot(mx, mz)
+    let mx = nx * off + nz * orbit, mz = nz * off - nx * orbit
+    if (this.tactics.post[i] === Tactic.Retreat) { const [rx, rz] = this.tactics.drift(i); mx += rx; mz += rz } // cede terreno sin dar la espalda
+    const v = Math.hypot(mx, mz)
     this.walk(i, v ? mx / v : 0, v ? mz / v : 0, v, d)
     if (i !== lead || (this.beat[i] -= DT) > 0) return
     // Si algo se interpone, se acaban lanzando desde más lejos.
@@ -1298,7 +1331,8 @@ export class Sim {
 
   /** ¿Para el escudo lo que le llega en esa dirección? Ni por la espalda ni por los flancos protege. */
   private blocks(i: number, chance: number, dx: number, dz: number): boolean {
-    return this.shield[i] === 1 && this.state[i] < St.Wounded && !this.angle(i, dx, dz) && this.rnd() < chance
+    const wall = this.tactics.post[i] === Tactic.Wall, side = this.shield[i] === 1 && this.state[i] < St.Wounded ? this.angle(i, dx, dz) : 2
+    return (!side || (wall && side === 1)) && this.rnd() < chance * (wall ? WALL.block : 1)
   }
 
   /** Golpe fuera de un duelo: a jinetes, a quien huye, a los caídos o por sorpresa. */
@@ -1536,8 +1570,8 @@ export class Sim {
       if (d < b.kind.radius + 0.6 + this.bulk[j] && dx * fx + dz * fz > d * 0.2) hits.push(j)
     })
     for (const j of hits.slice(0, big ? 4 : 1)) {
-      const facing = -Math.sin(this.heading[j]) * fx - Math.cos(this.heading[j]) * fz
-      if (!big && WEAPONS[this.weapon[j]].antiMount > 1 && this.state[j] === St.Fight && facing > 0.3 && this.rnd() < 0.9) {
+      const facing = -Math.sin(this.heading[j]) * fx - Math.cos(this.heading[j]) * fz, square = this.tactics.post[j] === Tactic.Square
+      if (!big && WEAPONS[this.weapon[j]].antiMount > 1 && this.state[j] === St.Fight && facing > (square ? 0 : 0.3) && this.rnd() < (square ? 1 : 0.9)) {
         // Se ensarta en una pica bien plantada.
         this.lunge[j] = 1
         this.vx[b.rider] *= 0.25; this.vz[b.rider] *= 0.25
@@ -1546,7 +1580,7 @@ export class Sim {
         return
       }
       // Bien plantado tras el escudo, un infante puede aguantar el encontronazo.
-      if (!big && this.blocks(j, 0.35, fx, fz)) { this.vx[b.rider] *= 0.8; this.vz[b.rider] *= 0.8; this.lunge[j] = 1; continue }
+      if (!big && this.blocks(j, this.tactics.post[j] === Tactic.Wall ? WALL.horse / WALL.block : 0.35, fx, fz)) { this.vx[b.rider] *= 0.8; this.vz[b.rider] *= 0.8; this.lunge[j] = 1; continue }
       const side = this.state[j] === St.Fight && !this.mount[j] ? this.angle(j, fx, fz) : 0
       this.scare(j, ANGLE.fear[side])
       this.hurt(j, b.kind.trample * ANGLE.harm[side] * (big ? 1 : v / b.kind.charge), big ? 0.15 : 0.06, fx, fz, undefined, 0.5)

@@ -3,6 +3,7 @@ import { HALF_X, HALF_Z, setBoard, TX, TZ } from '../src/sim/board'
 import { formation, randomLayout, type Squad } from '../src/sim/formation'
 import { DT, G, launchSpeed, Sim, St, type BattleConfig } from '../src/sim/sim'
 import { inside, Terrain, topAt, type TerrainConfig } from '../src/sim/terrain'
+import { Tactic } from '../src/sim/tactics'
 import { WEAPONS } from '../src/sim/weapons'
 
 const squad = (team: 0 | 1, weapon: string, count: number, gap = 25): Squad => ({
@@ -1869,5 +1870,160 @@ describe('artillería y fuego', () => {
     expect(s.relics).toHaveLength(1)
     expect(Math.hypot(s.relics[0].x - x, s.relics[0].z - z)).toBeLessThan(0.3)
     expect(WEAPONS[s.weapon[0]].id).toBe('cuchillo')
+  })
+})
+
+describe('tácticas de grupo', () => {
+  type Extra = Partial<Squad>
+  const at = (id: number, team: 0 | 1, weapon: string, count: number, x: number, wide: number, extra: Extra = {}): Squad => ({ id, team, weapon, count, rect: { x0: x - 4, x1: x + 4, z0: -wide / 2, z1: wide / 2 }, ...extra })
+  const field = (squads: Squad[], seed = 1, extra: Partial<BattleConfig> = {}) => new Sim({ squads, friendlyFire: true, fleeRatio: 2, seed, ...extra })
+  const kind = (s: Sim, k = 0) => s.tactics.orders[k]?.kind ?? Tactic.None
+  const until = (s: Sim, seconds: number, done: () => boolean) => { for (let t = 0; t < seconds && !done() && s.winner < 0; t += DT) s.step(); return done() }
+  const walk = (s: Sim, seconds: number) => { for (let t = 0; t < seconds; t += DT) s.step() }
+  const men = (s: Sim, k: number, w: Tactic) => [...s.squad.keys()].filter(i => s.squad[i] === k && s.tactics.post[i] === w && s.state[i] === St.Fight)
+  const mean = (list: number[], f: (i: number) => number) => list.reduce((a, i) => a + f(i), 0) / list.length
+  const led = { lead: true }, wall = { lead: true, shield: true }
+  const archers = () => at(1, 1, 'arco', 60, 40, 40), riders = (n = 45) => at(1, 1, 'espada', n, 48, 50, { mount: 'horse' })
+  const withdrawal = (seed = 1) => field([at(0, 0, 'espada', 150, -16, 40, led), at(1, 1, 'espada', 250, 16, 46), at(2, 0, 'arco', 100, -39, 40)], seed)
+
+  it('R95 con un oficial a la vista cada tropa elige según lo que tiene delante; sin él, o si cae, ninguna', () => {
+    const cases: [Squad, Squad, Tactic][] = [
+      [at(0, 0, 'espada', 90, -30, 30, wall), archers(), Tactic.Wall],
+      [at(0, 0, 'pica', 100, -10, 24, led), riders(), Tactic.Square],
+      [at(0, 0, 'espada', 90, -30, 30, led), archers(), Tactic.None], // sin escudos no hay muro
+      [at(0, 0, 'pica', 100, -10, 24, led), at(1, 1, 'espada', 60, 48, 50), Tactic.None], // ni cuadro sin caballería
+    ]
+    for (const [a, b, want] of cases) {
+      const s = field([a, b]); walk(s, 3)
+      expect(kind(s), `${a.weapon} contra ${b.weapon}`).toBe(want)
+      const alone = field([{ ...a, lead: false }, b]); walk(alone, 3)
+      expect(kind(alone)).toBe(Tactic.None); expect(alone.tactics.post.some(Boolean)).toBe(false)
+    }
+    const s = field([at(0, 0, 'espada', 90, -30, 30, wall), archers()]); walk(s, 3)
+    expect(men(s, 0, Tactic.Wall).length).toBeGreaterThan(70)
+    for (let i = 0; i < s.n; i++) if (s.rank[i]) s.state[i] = St.Dead
+    walk(s, 1.5)
+    expect(kind(s)).toBe(Tactic.None); expect(s.tactics.post.some(Boolean)).toBe(false)
+  })
+  it('R95 quien no ve al oficial no obedece', () => {
+    const s = field([at(0, 0, 'espada', 90, -30, 30, wall), archers()])
+    const far = [...s.squad.keys()].filter(i => !s.squad[i] && !s.rank[i]).slice(0, 5)
+    for (const i of far) { s.x[i] = -50; s.z[i] = 42 }
+    walk(s, 3)
+    expect(kind(s)).toBe(Tactic.Wall)
+    for (const i of far) expect(s.tactics.post[i]).toBe(Tactic.None)
+  })
+  it('R95 ninguna táctica dura un suspiro ni se repite sin parar, y nadie se queda formando', () => {
+    for (let seed = 1; seed <= 6; seed++) {
+      const side = (team: 0 | 1, s: number, id: number) => [at(id, team, 'pica', 50, s * 20, 40, led), at(id + 1, team, 'espada', 90, s * 31, 44, wall), at(id + 2, team, 'espada', 30, s * 42, 44, { ...led, mount: 'horse' }), at(id + 3, team, 'arco', 50, s * 52, 40, led)]
+      const s = field([...side(0, -1, 0), ...side(1, 1, 4)], seed), changes = s.cfg.squads.map(() => 0), last = s.cfg.squads.map(() => 0)
+      while (s.winner < 0 && s.time < 300) { s.step(); s.cfg.squads.forEach((_, k) => { if (kind(s, k) !== last[k]) { changes[k]++; last[k] = kind(s, k) } }) }
+      expect(s.winner, `semilla ${seed}`).toBeGreaterThanOrEqual(0)
+      expect(Math.max(...changes)).toBeLessThan(11)
+    }
+  }, 60000)
+  it('R96 el muro cierra filas de cara al enemigo y avanza sin deshacerse', () => {
+    const s = field([at(0, 0, 'espada', 90, -30, 30, wall), archers()]), x0 = mean([...Array(90).keys()], i => s.x[i])
+    walk(s, 9)
+    const all = men(s, 0, Tactic.Wall)
+    expect(all.length).toBeGreaterThan(60)
+    expect(mean(all, i => Math.sin(s.heading[i]))).toBeGreaterThan(0.95)
+    expect(mean(all, i => { const [x, z] = s.tactics.spot(i); return Math.hypot(x - s.x[i], z - s.z[i]) })).toBeLessThan(0.8)
+    expect(mean(all, i => Math.min(...all.filter(j => j !== i).map(j => Math.hypot(s.x[i] - s.x[j], s.z[i] - s.z[j]))))).toBeLessThan(0.95)
+    expect(mean(all, i => s.x[i])).toBeGreaterThan(x0 + 8)
+  })
+  it('R96 los escudos solapados paran más, también por el flanco, pero no por la espalda; y aguantan mejor a un caballo', () => {
+    const s = field([at(0, 0, 'espada', 20, -30, 10, wall), archers()]), u = s as unknown as { blocks(i: number, c: number, dx: number, dz: number): boolean; trample(b: unknown, v: number): void }
+    s.heading[0] = 0
+    const rate = (post: Tactic, dx: number, dz: number) => { s.tactics.post[0] = post; let k = 0; for (let j = 0; j < 4000; j++) if (u.blocks(0, 0.5, dx, dz)) k++; return k / 4000 }
+    expect(rate(Tactic.None, 0, -1)).toBeCloseTo(0.5, 1)
+    expect(rate(Tactic.Wall, 0, -1)).toBeGreaterThan(0.7)
+    expect(rate(Tactic.None, 1, 0)).toBe(0); expect(rate(Tactic.Wall, 1, 0)).toBeGreaterThan(0.7)
+    expect(rate(Tactic.Wall, 0, 1)).toBe(0)
+  })
+  it('R96 el muro sirve contra flechas y espadas, pero las bombas hacen estragos en él', () => {
+    // Los que siguen en pie tras una misma explosión, según estén en el muro o sueltos.
+    const standing = (post: boolean) => {
+      let k = 0
+      for (let seed = 1; seed <= 8; seed++) {
+        const s = field([at(0, 0, 'espada', 90, -30, 40, wall), archers()], seed, { tactics: [post, true] }); walk(s, 6)
+        const own = [...Array(90).keys()], x = mean(own, i => s.x[i]), z = mean(own, i => s.z[i])
+        const before = own.filter(i => s.state[i] === St.Fight && !s.air[i]).length
+        ;(s as unknown as { explode(x: number, y: number, z: number, w: unknown, team: number): void }).explode(x, 0, z, WEAPONS.find(w => w.id === 'canon-granada')!, 1)
+        k += before - own.filter(i => s.state[i] === St.Fight && !s.air[i]).length
+      }
+      return k
+    }
+    expect(standing(true)).toBeGreaterThan(standing(false) * 1.2)
+    const wins = (tactics: [boolean, boolean]) => { let k = 0; for (let seed = 1; seed <= 8; seed++) if (run(field([at(0, 0, 'espada', 100, -20, 30, wall), at(1, 1, 'espada', 140, 20, 36)], seed, { tactics }), 200).winner === 0) k++; return k }
+    expect(wins([true, true])).toBeGreaterThan(wins([false, false]) + 2)
+  }, 60000)
+  it('R97 el cuadro mira hacia fuera por los cuatro lados, con las picas alrededor y los jefes en medio', () => {
+    const s = field([at(0, 0, 'pica', 110, -10, 24, led), riders()]); walk(s, 4.5)
+    const all = men(s, 0, Tactic.Square), o = s.tactics.orders[0]!
+    expect(all.length).toBeGreaterThan(95)
+    const out = (i: number) => { const dx = s.x[i] - o.x, dz = s.z[i] - o.z, d = Math.hypot(dx, dz) || 1; return (Math.sin(s.heading[i]) * dx + Math.cos(s.heading[i]) * dz) / d }
+    const rest = all.filter(i => !s.rank[i])
+    expect(mean(rest, out)).toBeGreaterThan(0.5) // en un cuadro perfecto de tres filas, 0,8
+    for (const [sx, sz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) expect(rest.filter(i => Math.sin(s.heading[i]) * sx + Math.cos(s.heading[i]) * sz > 0.8).length, `${sx} ${sz}`).toBeGreaterThan(15)
+    for (const i of all.filter(i => s.rank[i])) expect(Math.hypot(s.x[i] - o.x, s.z[i] - o.z)).toBeLessThan(2.5)
+  })
+  it('R97 la caballería se estrella contra el cuadro, y arrolla a los mismos piqueros sin mando; si no se acerca, lo deshacen', () => {
+    const wins = (tactics: [boolean, boolean]) => { let k = 0; for (let seed = 1; seed <= 10; seed++) if (run(field([at(0, 0, 'pica', 90, -20, 30, led), at(1, 1, 'espada', 100, 30, 40, { mount: 'horse' })], seed, { tactics }), 200).winner === 0) k++; return k }
+    expect(wins([true, true])).toBeGreaterThan(wins([false, false]) + 2)
+    const s = field([at(0, 0, 'pica', 100, -10, 24, led), riders()])
+    const still = () => { for (let i = 100; i < s.n; i++) { s.x[i] = 45; s.z[i] = (i - 122) * 1.5; if (s.mount[i]) { s.mount[i]!.x = s.x[i]; s.mount[i]!.z = s.z[i] } } }
+    for (let t = 0; t < 4; t += DT) { still(); s.step() }
+    expect(kind(s)).toBe(Tactic.Square)
+    for (let t = 0; t < 24; t += DT) { still(); s.step() }
+    expect(kind(s)).not.toBe(Tactic.Square)
+  }, 60000)
+  it('R98 en apuros retrocede de cara al enemigo, hacia los suyos, y no cuenta como huida', () => {
+    const s = withdrawal()
+    expect(until(s, 40, () => kind(s) === Tactic.Retreat)).toBe(true)
+    expect(s.counts[0].fight).toBeLessThan(250) // antes ha perdido gente
+    walk(s, 2)
+    const all = men(s, 0, Tactic.Retreat), x0 = s.tactics.orders[0]!.x, fled = s.counts[0].flee
+    expect(all.length).toBeGreaterThan(60)
+    const loose = all.filter(i => s.mate[i] < 0)
+    expect(mean(loose, i => Math.sin(s.heading[i]))).toBeGreaterThan(0.6)
+    walk(s, 5)
+    expect(s.tactics.orders[0]!.x).toBeLessThan(x0 - 4)
+    expect(mean(men(s, 0, Tactic.Retreat), i => s.x[i])).toBeLessThan(x0 - 2)
+    expect(s.counts[0].flee - fled).toBeLessThan(15)
+    for (const i of men(s, 0, Tactic.Retreat)) expect(s.state[i]).toBe(St.Fight)
+  })
+  it('R98 ceder terreno desgasta menos, pero no dura siempre ni se intenta contra jinetes', () => {
+    const s = withdrawal(), u = s as unknown as { wear(i: number, a: number, side?: number): void }
+    s.guard[0] = s.guard[1] = 1; s.tactics.post[1] = Tactic.Retreat
+    u.wear(0, 0.4); u.wear(1, 0.4)
+    expect(1 - s.guard[1]).toBeLessThan((1 - s.guard[0]) * 0.9)
+    s.tactics.post[1] = Tactic.None
+    until(s, 40, () => kind(s) === Tactic.Retreat)
+    expect(until(s, 18, () => kind(s) !== Tactic.Retreat)).toBe(true)
+    const h = field([at(0, 0, 'espada', 120, -20, 40, led), at(1, 1, 'espada', 100, 30, 50, { mount: 'horse' })])
+    expect(until(h, 60, () => kind(h) === Tactic.Retreat)).toBe(false)
+  })
+  const line = (seed = 1, back: Extra = led) => field([at(0, 0, 'espada', 120, -12, 44), at(1, 1, 'espada', 150, 12, 44), at(2, 0, 'espada', 60, -28, 26, back)], seed)
+  it('R99 la tropa que tiene otra delante espera detrás sin pelear, y acude entera cuando la línea se abre', () => {
+    const s = line(), own = [...s.squad.keys()].filter(i => s.squad[i] === 2)
+    expect(kind(s, 2)).toBe(Tactic.Reserve)
+    walk(s, 5)
+    const front = [...Array(120).keys()].filter(i => s.state[i] === St.Fight)
+    expect(front.filter(i => s.mate[i] >= 0).length).toBeGreaterThan(20)
+    expect(kind(s, 2)).toBe(Tactic.Reserve); expect(own.filter(i => s.mate[i] >= 0)).toHaveLength(0)
+    expect(mean(front, i => s.x[i]) - mean(own, i => s.x[i])).toBeGreaterThan(9)
+    // Se abre un hueco en un extremo de la línea: acude por él mucho antes de que falte un tercio de los de delante.
+    for (const i of front) if (s.z[i] > 15) s.state[i] = St.Dead
+    expect(until(s, 4, () => kind(s, 2) !== Tactic.Reserve)).toBe(true)
+    expect(front.filter(i => s.state[i] === St.Fight).length).toBeGreaterThan(120 * 0.7)
+    walk(s, 2)
+    expect(own.filter(i => s.errand[i] >= 0 || s.mate[i] >= 0).length).toBeGreaterThan(15)
+    walk(s, 5)
+    expect(mean(own.filter(i => s.state[i] === St.Fight), i => s.z[i])).toBeGreaterThan(4)
+  })
+  it('R99 sin mando nadie guarda reserva, y con él nunca se queda mirando hasta el final', () => {
+    expect(kind(line(1, {}), 2)).toBe(Tactic.None)
+    for (let seed = 1; seed <= 6; seed++) { const s = line(seed); expect(until(s, 45, () => kind(s, 2) !== Tactic.Reserve), `semilla ${seed}`).toBe(true) }
   })
 })

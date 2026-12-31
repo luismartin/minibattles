@@ -15,7 +15,7 @@ export interface Sabotage {
 
 const SIM = 'src/sim/sim.ts', LAND = 'src/sim/terrain.ts', ARMS = 'src/sim/weapons.ts', PLATE = 'src/sim/armor.ts', MOUNT = 'src/sim/mounts.ts', RANKS = 'src/sim/formation.ts'
 const BOARD = 'src/sim/board.ts', MAIN = 'src/main.ts', PRE = 'src/presets.ts', DEMO = 'src/demo.ts', CSS = 'src/style.css'
-const VIEW = 'src/view/scene.ts', MEN = 'src/view/soldiers.ts', SCAPE = 'src/view/land.ts', HAND = 'src/view/controls.ts', ANIMAL = 'src/view/beasts.ts', OUTFIT = 'src/view/outfits.ts', FACE = 'src/view/faces.ts'
+const VIEW = 'src/view/scene.ts', MEN = 'src/view/soldiers.ts', SCAPE = 'src/view/land.ts', HAND = 'src/view/controls.ts', ANIMAL = 'src/view/beasts.ts', OUTFIT = 'src/view/outfits.ts', FACE = 'src/view/faces.ts', TACTIC = 'src/sim/tactics.ts'
 
 const LIST: [rule: string, what: string, file: string, find: string, into: string][] = [
   // Tablero
@@ -114,8 +114,8 @@ const LIST: [rule: string, what: string, file: string, find: string, into: strin
   ['R46', 'acosan muchos a uno', SIM, 'this.crowd[t] < 2) { this.second[i] = t', 'this.crowd[t] < 9) { this.second[i] = t'],
   ['R46', 'los que esperan se echan encima', SIM, 'this.walk(i, -nx, -nz, gap < WAIT - 0.6 ? 1 : 0)', 'this.walk(i, nx, nz, 2)'],
   ['R47', 'el escudo no ayuda en el duelo', SIM, 'const SHIELD = 0.4', 'const SHIELD = 1'],
-  ['R47', 'el escudo protege por la espalda', SIM, '!this.angle(i, dx, dz) && this.rnd() < chance', 'this.rnd() < chance'],
-  ['R47', 'el escudo no para proyectiles', SIM, '!this.angle(i, dx, dz) && this.rnd() < chance', '!this.angle(i, dx, dz) && this.rnd() < 0'],
+  ['R47', 'el escudo protege por la espalda', SIM, 'return (!side || (wall && side === 1)) &&', 'return this.shield[i] === 1 &&'],
+  ['R47', 'el escudo no para proyectiles', SIM, 'this.rnd() < chance * (wall ? WALL.block : 1)', 'this.rnd() < 0'],
   ['R76', 'nadie se cansa al batirse', SIM, 'if (this.mate[i] >= 0) k = TIRE.duel', 'if (this.mate[i] >= 0) k = 0'],
   ['R76', 'correr no cansa', SIM, 'k = TIRE.run * (v / 4)', 'k = 0'],
   ['R76', 'huir despacio no cansa', SIM, 'else if (this.state[i] === St.Flee && v > 1) k = TIRE.run', ''],
@@ -168,6 +168,29 @@ const LIST: [rule: string, what: string, file: string, find: string, into: strin
   ['R94', 'de lejos no se distingue la armadura', MEN, 'if (sim.armor[i] && !(full && wear))', 'if (sim.armor[i] > 9)'],
   ['R94', 'no se distingue la pesada de la ligera', MEN, 'if (sim.armor[i] === 2 && !(close && full))', 'if (sim.armor[i] > 9)'],
   ['R94', 'se visten todos sin armadura', OUTFIT, 'export function dress(weapon: string, k: number, armor = 0): Outfit {', 'export function dress(weapon: string, k: number, armor = 0): Outfit {\n  armor = 0'],
+  // Tácticas de grupo
+  ['R95', 'deciden también sin oficial', TACTIC, 's.led[i] > 0 && !s.air[i]', '!s.air[i]'],
+  ['R95', 'cambian de táctica cada dos por tres', TACTIC, 'const HOLD = 5\nconst REST = [0, 8, 14, 30, 0]', 'const HOLD = 0\nconst REST = [0, 0, 0, 0, 0]'],
+  ['R96', 'no hay muro de escudos', TACTIC, 'want = Tactic.Wall', 'want = Tactic.None'],
+  ['R96', 'forman el muro sin escudos', TACTIC, 'else if (q.shield &&', 'else if ('],
+  ['R96', 'el muro no para más golpes', SIM, 'block: 1.5', 'block: 1'],
+  ['R96', 'el muro no tapa el flanco', SIM, '(!side || (wall && side === 1))', '!side'],
+  ['R96', 'el muro no cierra filas', TACTIC, 'const SIDE = 0.8', 'const SIDE = 2'],
+  ['R96', 'el muro no avanza', TACTIC, 'w.speed * 0.85', 'w.speed * 0'],
+  ['R96', 'los escudos solapados no se distinguen', MEN, 'const wall = sim.tactics.post[i] === Tactic.Wall && !duel', 'const wall = false'],
+  ['R97', 'los piqueros no forman el cuadro', TACTIC, 'want = Tactic.Square', 'want = Tactic.None'],
+  ['R97', 'todo el cuadro mira al enemigo', SIM, 'if (!this.tactics.post[i]) this.turn(i, m &&', 'this.turn(i, m &&'],
+  ['R97', 'el cuadro es una línea', TACTIC, 'if (kind === Tactic.Square) this.square(o, men)', 'if (kind > 9) this.square(o, men)'],
+  ['R97', 'siguen en cuadro aunque no haya quien los ataque', TACTIC, 'BORED = 22', 'BORED = 2200'],
+  ['R98', 'nadie se retira en orden', TACTIC, 'want = Tactic.Retreat', 'want = Tactic.None'],
+  ['R98', 'se retiran sin moverse del sitio', TACTIC, 'o.speed = 1.25 *', 'o.speed = 0 *'],
+  ['R98', 'se retiran dando la espalda', TACTIC, 'want === Tactic.Retreat ? Math.atan2(fx, fz)', 'want === Tactic.Retreat ? Math.atan2(-fx, -fz)'],
+  ['R98', 'retirarse desgasta igual', SIM, 'const YIELD = 0.75', 'const YIELD = 1'],
+  ['R98', 'se retiran para siempre', TACTIC, 'LONG = 16', 'LONG = 1600'],
+  ['R98', 'se retiran también ante jinetes', TACTIC, '&& horses < n * 0.1 && (on', '&& (on'],
+  ['R99', 'no hay reservas', TACTIC, '    this.keepBack()\n', ''],
+  ['R99', 'la reserva acude a la vez que los demás', TACTIC, 'if (closest < 8 ||', 'if (closest < 80 ||'],
+  ['R99', 'la reserva no acude al hueco', TACTIC, 'if ((worst && score', 'if ((false && score'],
   ['R89', 'las balas que no dan no agachan', SIM, 'if (w.daunt && off < NEARMISS', 'if (w.daunt && off < 0'],
   ['R89', 'las balas agachan a todo el que está cerca de la línea, por lejos que pasen', SIM, 'const NEARMISS = 1.8', 'const NEARMISS = 8'],
   ['R89', 'las balas agachan también a los suyos', SIM, '<= CELL / 2 && this.team[j] !== this.team[i]) this.daunt', '<= CELL / 2) this.daunt'],
@@ -217,7 +240,7 @@ const LIST: [rule: string, what: string, file: string, find: string, into: strin
   ['R50', 'la carga no derriba', SIM, 'if (this.state[j] === St.Fight) this.timer[j] = 1.4 + this.rnd() * 1.2', ''],
   ['R50', 'la caballería no atropella', SIM, "(b.rider >= 0 || b.kind.id === 'elephant')) this.trample(b, v)", "b.kind.id === 'elephant') this.trample(b, v)"],
   ['R51', 'las picas no frenan a los caballos', SIM, 'const PIKE = 42', 'const PIKE = 0'],
-  ['R51', 'los escudos no frenan a los caballos', SIM, 'if (!big && this.blocks(j, 0.35, fx, fz))', 'if (false)'],
+  ['R51', 'los escudos no frenan a los caballos', SIM, 'if (!big && this.blocks(j,', 'if (false && this.blocks(j,'],
   ['R51', 'el jinete vale como un infante', MOUNT, 'cover: 0.82, trampleSpeed: 3.2, trample: 52', 'cover: 0.1, trampleSpeed: 3.2, trample: 4'],
   ['R52', 'los elefantes no derriban árboles', SIM, "if (b.kind.id === 'elephant') this.fellTrees(b)", ''],
   ['R52', 'los elefantes pisan las rocas', SIM, 'export const BERTH = 0.7', 'export const BERTH = -0.9'],
