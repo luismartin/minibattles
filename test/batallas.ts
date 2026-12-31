@@ -15,7 +15,7 @@ export function battles(half: 0 | 1) {
     // Hasta que haya ganado cada uno alguna vez, con tres partidas como mínimo.
     for (let g = 1; g <= 14 && (g <= 3 || !Math.min(...wins)); g++) {
       const s = stage(kind, 240, dice(g * 977)), a = s.scale ** 2
-      const sim = new Sim({ squads: s.squads, ...s.rules, seed: g, terrain: new Terrain({ seed: s.seed, relief: s.ground.relief, trees: Math.round(s.ground.trees * a), rocks: Math.round(s.ground.rocks * a), houses: Math.round(s.ground.houses * a) }) })
+      const sim = new Sim({ squads: s.squads, weather: s.weather, ...s.rules, seed: g, terrain: new Terrain({ seed: s.seed, relief: s.ground.relief, trees: Math.round(s.ground.trees * a), rocks: Math.round(s.ground.rocks * a), houses: Math.round(s.ground.houses * a) }) })
       while (sim.winner < 0 && sim.time < LIMIT) { sim.step(); sim.tracers.length = sim.stuck.length = sim.blasts.length = sim.wrecks.length = 0 }
       times.push(sim.time)
       if (sim.winner !== 0 && sim.winner !== 1) continue

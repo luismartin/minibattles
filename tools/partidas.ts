@@ -4,6 +4,7 @@ import { randomLayout, type Squad } from '../src/sim/formation'
 import { Sim, St } from '../src/sim/sim'
 import { Terrain } from '../src/sim/terrain'
 import { KINDS, LIMIT, stage } from '../src/demo'
+import type { WeatherId } from '../src/sim/weather'
 
 type Troop = [weapon: string, count: number, mount?: 'horse' | 'elephant', shield?: boolean, extra?: Partial<Squad>]
 const LED = { lead: true }, LIGHT = { armor: 'light' as const }, HEAVY = { armor: 'heavy' as const }
@@ -64,6 +65,12 @@ export const ARMIES: Record<string, [Troop[], Troop[]]> = (() => {
     'carga 100 jinetes / 200 puños': [[['espada', 100, 'horse']], [['punos', 200]]],
     'carga 100 jinetes / 100 picas': [[['espada', 100, 'horse']], [['pica', 100]]],
     'carga 100 jinetes / 200 picas': [[['espada', 100, 'horse']], [['pica', 200]]],
+    'clima 60 rifles / 200 espadas': [[['rifle', 60]], [['espada', 200]]],
+    'clima 40 metralletas / 40 rifles': [[['metralleta', 40]], [['rifle', 40]]],
+    'clima 6 cañones y 150 espadas / 200 espadas': [[['espada', 150], ['canon-bala', 6]], [['espada', 200]]],
+    'clima 12 rifles / 12 rifles': [[['rifle', 12]], [['rifle', 12]]],
+    'clima 4 catapultas / 4 cañones': [[['catapulta', 4]], [['canon-granada', 4]]],
+    'clima 40 lanzas / 40 arcos': [[['lanza', 40]], [['arco', 40]]],
     'duelo 80 jinetes / 200 arcos': [[['espada', 80, 'horse']], [['arco', 200]]],
   }
 })()
@@ -83,7 +90,7 @@ export function play(army: string, land: string, scale: number, seed: number) {
   let r = seed
   // La mitad de las partidas, en líneas enfrentadas; la otra mitad, colocadas al azar.
   if (seed % 2) squads = randomLayout(squads, () => (r = (r * 16807) % 2147483647) / 2147483647)
-  const s = new Sim({ squads, terrain, tactics: deciding(), friendlyFire: seed % 4 < 2, fleeRatio: 2, escape: process.env.HUIDA !== 'no', seed, pauses: process.env.ARCO ? { arco: +process.env.ARCO } : undefined })
+  const s = new Sim({ squads, terrain, tactics: deciding(), weather: process.env.CLIMA as WeatherId, friendlyFire: seed % 4 < 2, fleeRatio: 2, escape: process.env.HUIDA !== 'no', seed, pauses: process.env.ARCO ? { arco: +process.env.ARCO } : undefined })
   // Bajas (dejar de luchar) por proyectil y cuerpo a cuerpo.
   const u = s as unknown as { hurt(...a: unknown[]): void }, hurt = u.hurt.bind(s), downs = { shot: 0, hand: 0 }
   u.hurt = (...h) => { const i = h[0] as number, was = s.state[i]; hurt(...h); if (was < St.Wounded && s.state[i] >= St.Wounded) downs[h[5] ? 'shot' : 'hand']++ }
@@ -106,7 +113,7 @@ export const SHOWS = KINDS.map(k => k.name)
 export function playShow(kind: number, most: number, seed: number) {
   let r = seed * 7919 + kind * 104729 + 1
   const rnd = () => { r = (r + 0x6d2b79f5) | 0; let t = Math.imul(r ^ (r >>> 15), r | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
-  const show = stage(KINDS[kind], most, rnd), g = show.ground, a = show.scale ** 2, s = new Sim({ squads: show.squads, terrain: new Terrain({ seed: show.seed, relief: g.relief, trees: Math.round(g.trees * a), rocks: Math.round(g.rocks * a), houses: Math.round(g.houses * a) }), ...show.rules, tactics: deciding(), seed })
+  const show = stage(KINDS[kind], most, rnd, '', process.env.CLIMA as WeatherId), g = show.ground, a = show.scale ** 2, s = new Sim({ squads: show.squads, terrain: new Terrain({ seed: show.seed, relief: g.relief, trees: Math.round(g.trees * a), rocks: Math.round(g.rocks * a), houses: Math.round(g.houses * a) }), weather: show.weather, ...show.rules, tactics: deciding(), seed })
   while (s.winner < 0 && s.time < LIMIT) { s.step(); s.tracers.length = s.stuck.length = s.blasts.length = s.wrecks.length = 0 }
   const c = s.winner === 0 || s.winner === 1 ? s.counts[s.winner] : null
   return { kind: show.kind, plan: show.plan, land: show.land, scale: show.scale, arms: show.squads.map(q => q.weapon), n: s.n, winner: s.winner, first: s.winner === show.squads[0].team, time: s.time, margin: c ? (c.fight + c.flee) / c.start : 0 }

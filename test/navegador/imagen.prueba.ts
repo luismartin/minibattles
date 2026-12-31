@@ -1,6 +1,6 @@
 /** Lo que se dibuja, en un Chrome de verdad: escenas posadas, que no cambian aunque cambie el equilibrio del juego. */
 import type { Page } from '@playwright/test'
-import { detail, expect, look, open, pose, test, type Picture, type Troop } from './juego'
+import { detail, expect, look, open, option, pose, test, type Picture, type Troop } from './juego'
 import { matches } from './comparar'
 
 /** Celdas de la imagen que cambian de forma apreciable entre dos capturas. */
@@ -16,6 +16,44 @@ test('R01 el tablero es blanco, tiene grosor y flota en negro', async ({ page })
   const column = Array.from({ length: p.h }, (_, r) => p.data[(r * p.w + (p.w >> 1)) * 3]), grey = column.filter(v => v > 90 && v < 215).length
   expect(column.filter(v => v > 235).length).toBeGreaterThan(p.h * 0.3)
   expect(grey, 'canto').toBeGreaterThan(2)
+})
+
+/** Celdas claramente rojas y claramente azules, los colores de partida de los dos bandos. */
+const colours = (p: Picture) => {
+  let red = 0, blue = 0
+  for (let i = 0; i < p.data.length; i += 3) { const [r, g, b] = p.data.slice(i, i + 3); if (r > b + 35 && r > g + 35) red++; else if (b > r + 35 && b > g + 20) blue++ }
+  return [red, blue]
+}
+
+test('R105 con cualquier clima se distingue a los dos bandos, de lejos y de cerca', async ({ page }) => {
+  test.slow()
+  await open(page, { still: true })
+  for (const zoom of [1, 4]) {
+    let clear = [0, 0]
+    for (const weather of ['clear', 'rain', 'mud', 'wind', 'fog', 'storm']) {
+      await page.selectOption('#weather', weather)
+      await pose(page, 'Llanura', [{ team: 0, weapon: 'espada', count: 120, x: -8, z: 0, wide: 24 }, { team: 1, weapon: 'espada', count: 120, x: 8, z: 0, wide: 24 }], { zoom })
+      const got = colours(await look(page, 400))
+      if (weather === 'clear') { clear = got; expect(Math.min(...clear)).toBeGreaterThan(60) }
+      else for (const t of [0, 1]) expect(got[t], `${weather}, zoom ${zoom}, bando ${t}`).toBeGreaterThan(clear[t] * 0.7)
+    }
+  }
+})
+
+test('R105 la lluvia y el viento corren con la batalla, y se paran con la pausa', async ({ page }) => {
+  await open(page, { still: true })
+  await page.selectOption('#land', 'Llanura')
+  for (const weather of ['rain', 'wind']) {
+    await page.selectOption('#weather', weather)
+    await page.click('#start')
+    const seen = () => page.evaluate(w => { const sky = (window.mb.view as unknown as { sky: Record<string, { geometry: { getAttribute(n: string): { array: Float32Array } } }> }).sky; return [...sky[w === 'rain' ? 'rain' : 'gusts'].geometry.getAttribute('position').array.slice(0, 60)] }, weather)
+    const a = await seen()
+    await page.evaluate(() => window.tick(4)); const b = await seen()
+    expect(b).not.toEqual(a)
+    await page.keyboard.press('Space'); await page.evaluate(() => window.tick(4)); const c = await seen()
+    await page.evaluate(() => window.tick(4)); expect(await seen()).toEqual(c)
+    await option(page, '#back')
+  }
 })
 
 test('R13 R66 en pantalla cada bando es del color elegido, de cerca y de lejos', async ({ page }) => {
@@ -203,6 +241,16 @@ test.describe('capturas', () => {
       for (let k = 0; k < (seconds || 60) * 30; k++) { s.step(); if (!seconds && s.tactics.orders[0]?.kind === 3 && s.time - s.tactics.orders[0].since > 5) break }
     }, seconds)
     await matches(page, info, `tactica-${name}`)
+  })
+
+  for (const [weather, land] of [['rain', 'Colinas'], ['mud', 'Aldea'], ['wind', 'Bosque'], ['fog', 'Montaña'], ['storm', 'Aldea']]) test(`R105 el clima se ve de un vistazo: ${weather}`, async ({ page }, info) => {
+    await open(page, { still: true })
+    await page.selectOption('#weather', weather)
+    await pose(page, land, [
+      { team: 0, weapon: 'espada', count: 80, x: -14, z: 0, wide: 26, lead: true }, { team: 1, weapon: 'pica', count: 80, x: 14, z: 0, wide: 26, lead: true },
+      { team: 0, weapon: 'espada', count: 10, x: -8, z: 20, mount: 'horse' },
+    ], { zoom: 2.2 })
+    await matches(page, info, `clima-${weather}`)
   })
 
   test('R94 sin armadura, con ligera y con pesada, vestidos', async ({ page }, info) => {

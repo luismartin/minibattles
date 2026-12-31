@@ -1,17 +1,37 @@
 import * as THREE from 'three'
 import { BOARD, HALF_X, HALF_Z, TILE, TX, TZ } from '../sim/board'
 import type { Prop, Terrain } from '../sim/terrain'
+import { WEATHER, type Weather, type WeatherId } from '../sim/weather'
 
 type Vec = [number, number, number]
 
-/** Losa facetada: los mismos triángulos que usa la simulación, más los cantos. */
-function slab(t: Terrain): THREE.BufferGeometry {
-  const pos: number[] = []
-  const at = (i: number, j: number): Vec => [i * TILE - HALF_X, t.heights[j * (TX + 1) + i], j * TILE - HALF_Z]
+const corner = (t: Terrain) => (i: number, j: number): Vec => [i * TILE - HALF_X, t.heights[j * (TX + 1) + i], j * TILE - HALF_Z]
+/** Triángulos de la superficie, los mismos que usa la simulación. */
+function surface(t: Terrain): number[] {
+  const pos: number[] = [], at = corner(t)
   for (let j = 0; j < TZ; j++) for (let i = 0; i < TX; i++) {
     const a = at(i, j), b = at(i + 1, j), c = at(i, j + 1), d = at(i + 1, j + 1)
     pos.push(...a, ...c, ...b, ...b, ...c, ...d)
   }
+  return pos
+}
+/** Coordenadas de textura: el tablero entero, visto desde arriba. */
+function chart(pos: number[], top: number) {
+  const uv = new Float32Array((pos.length / 3) * 2)
+  for (let k = 0; k < top; k++) { uv[k * 2] = pos[k * 3] / BOARD.width + 0.5; uv[k * 2 + 1] = 0.5 - pos[k * 3 + 2] / BOARD.depth }
+  return new THREE.BufferAttribute(uv, 2)
+}
+/** Manto que se ciñe al relieve, para lo que lo cubre todo. */
+export function cover(t: Terrain): THREE.BufferGeometry {
+  const pos = surface(t), n = pos.length / 3, tint = new Float32Array(n * 4).fill(1)
+  // Se desvanece hacia los cantos.
+  for (let k = 0; k < n; k++) tint[k * 4 + 3] = Math.min(1, Math.min(HALF_X - Math.abs(pos[k * 3]), HALF_Z - Math.abs(pos[k * 3 + 2])) / 6)
+  return new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)).setAttribute('uv', chart(pos, n)).setAttribute('color', new THREE.BufferAttribute(tint, 4))
+}
+
+/** Losa facetada: la superficie, más los cantos. */
+function slab(t: Terrain): THREE.BufferGeometry {
+  const pos = surface(t), at = corner(t)
   const wall = (a: Vec, b: Vec) => {
     const low = (v: Vec): Vec => [v[0], -BOARD.thickness, v[2]]
     pos.push(...a, ...b, ...low(b), ...a, ...low(b), ...low(a))
@@ -22,23 +42,36 @@ function slab(t: Terrain): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry()
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
   g.computeVertexNormals()
-  const uv = new Float32Array((pos.length / 3) * 2)
-  for (let k = 0; k < top; k++) { uv[k * 2] = pos[k * 3] / BOARD.width + 0.5; uv[k * 2 + 1] = 0.5 - pos[k * 3 + 2] / BOARD.depth }
-  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
+  g.setAttribute('uv', chart(pos, top))
   g.addGroup(0, top, 0); g.addGroup(top, pos.length / 3 - top, 1)
   return g
 }
 
 export const ROAD_COLOR = '#d3d4d6'
-/** Suelo blanco con los caminos pintados: así se ciñen al relieve sin costuras. */
-function ground(t: Terrain): THREE.Texture | null {
-  if (!t.roads.length) return null
+/** Tono del suelo con cada clima: blanco, salvo que esté mojado o cubierto. */
+export const SOIL: Record<WeatherId, number> = { clear: 0xffffff, rain: 0xd3d9e1, mud: 0xffffff, wind: 0xffffff, fog: 0xc9ced6, storm: 0xc3cad4 }
+/** Suelo blanco con los caminos y el barro pintados: así se ciñen al relieve sin costuras. */
+function ground(t: Terrain, w: Weather): THREE.Texture | null {
+  if (!t.roads.length && !w.mud) return null
   const px = Math.min(12, 2048 / BOARD.width), c = document.createElement('canvas')
   c.width = Math.round(BOARD.width * px); c.height = Math.round(BOARD.depth * px)
   const g = c.getContext('2d')
   if (!g) return null
   g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height)
   g.scale(px, px); g.translate(HALF_X, HALF_Z)
+  if (w.mud) { // manchas de barro que se juntan, y encima algunos charcos
+    const area = BOARD.width * BOARD.depth
+    g.fillStyle = `rgba(176,152,120,${0.08 + 0.37 * w.mud})`; g.fillRect(-HALF_X, -HALF_Z, BOARD.width, BOARD.depth)
+    const blot = (k: number, r: number, color: string, hard: number) => {
+      const x = (hash(k, 11) - 0.5) * BOARD.width, z = (hash(k, 12) - 0.5) * BOARD.depth
+      g.save(); g.translate(x, z); g.rotate(hash(k, 7) * 3); g.scale(1, 0.45 + hash(k, 6) * 0.4)
+      const f = g.createRadialGradient(0, 0, 0, 0, 0, r)
+      f.addColorStop(0, `rgba(${color})`); f.addColorStop(hard, `rgba(${color})`); f.addColorStop(1, `rgba(${color.replace(/[^,]*$/, '0')})`)
+      g.fillStyle = f; g.fillRect(-r, -r, r * 2, r * 2); g.restore()
+    }
+    for (let k = 0; k < area * 0.07 * w.mud; k++) blot(k, 2 + hash(k, 8) * 5, '128,101,70,.24', 0.1)
+    for (let k = 0; k < area * 0.012 * w.mud; k++) blot(k + 5000, 0.7 + hash(k, 9) * 1.6, '112,128,148,.75', 0.85)
+  }
   g.strokeStyle = ROAD_COLOR; g.lineCap = g.lineJoin = 'round'
   for (const r of t.roads) {
     g.lineWidth = r.w
@@ -71,12 +104,14 @@ const FALL_TIME = { tree: 0.9, house: 0.7, rock: 0 }
 type Pool = 'trunk' | 'leaf' | 'rock' | 'wall' | 'gable' | 'roof' | 'window'
 
 /** Ruido fijo por objeto, para que los escombros no cambien entre fotogramas. */
-const hash = (a: number, b: number) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s) }
+export const hash = (a: number, b: number) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s) }
 
 /** Tablero y objetos, en tonos de maqueta para que solo los soldados tengan color. */
 export class Land {
   readonly group = new THREE.Group()
   private terrain: Terrain | null = null
+  /** Hacia dónde y cuánto se inclinan los árboles con el viento. */
+  private bend = { dir: 0, a: 0 }
   /** Derribos en curso: segundos desde que empezó cada uno. */
   private readonly falling = new Map<Prop, { age: number; h: number }>()
   private readonly pools = new Map<Pool, THREE.InstancedMesh>()
@@ -108,7 +143,7 @@ export class Land {
     window: new THREE.MeshLambertMaterial({ color: 0x6d727c }),
   }
 
-  build(t: Terrain) {
+  build(t: Terrain, w: Weather = WEATHER[0], bearing = 0) {
     for (const c of this.group.children) {
       if (c instanceof THREE.InstancedMesh) c.dispose()
       else (c as THREE.Mesh).geometry.dispose()
@@ -117,7 +152,9 @@ export class Land {
     this.pools.clear()
     this.terrain = t
     this.mat.top.map?.dispose()
-    this.mat.top.map = ground(t)
+    this.mat.top.map = ground(t, w)
+    this.mat.top.color.setHex(SOIL[w.id])
+    this.bend = { dir: bearing, a: w.gale * 0.13 }
     this.mat.top.needsUpdate = true
     const board = new THREE.Mesh(slab(t), [this.mat.top, this.mat.board])
     board.receiveShadow = true
@@ -179,12 +216,13 @@ export class Land {
 
   private tree(p: Prop) {
     const r = p.h * (p.charred ? 0.13 : 0.26) // quemado, se queda en las ramas
-    let a = 0
+    let a = p.charred ? 0 : this.bend.a
+    const dir = p.down ? p.dir : this.bend.dir
     if (p.down) {
       const f = this.falling.get(p), t = f ? Math.min(1, f.age / FALL_TIME.tree) : 1
       a = t * t * 1.42 // la copa la deja algo levantada del suelo
     }
-    this.lean.setFromAxisAngle(this.axis.set(Math.cos(p.dir), 0, -Math.sin(p.dir)), a)
+    this.lean.setFromAxisAngle(this.axis.set(Math.cos(dir), 0, -Math.sin(dir)), a)
     const part = (name: Pool, up: number, sx: number, sy: number, rot: number) => {
       const mesh = this.pools.get(name)!
       this.v.set(0, up, 0).applyQuaternion(this.lean)

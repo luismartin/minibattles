@@ -17,7 +17,7 @@ describe('batallas de la demostración', () => {
     }
   })
 
-  it('R81 varía todo: armas, monturas, artillería, escudos, número, terreno, tablero, colocación, bandos y reglas', () => {
+  it('R81 R100 varía todo: armas, monturas, artillería, escudos, número, terreno, tablero, colocación, bandos y reglas', () => {
     const next = programme(dice(3)), shows = Array.from({ length: KINDS.length * 6 }, () => next(1100)), all = shows.flatMap(s => s.squads)
     const kinds = (f: (s: Show) => unknown) => new Set(shows.map(f)).size
     expect(new Set(all.map(q => q.weapon)).size).toBeGreaterThanOrEqual(14)
@@ -25,6 +25,8 @@ describe('batallas de la demostración', () => {
     expect(new Set(all.map(q => !!q.shield)).size).toBe(2)
     expect(new Set(shows.map(s => [0, 1].map(t => s.squads.some(q => q.team === t && q.lead)).join())).size).toBe(4) // con mando los dos, uno o ninguno
     expect(new Set(shows.flatMap(s => s.squads.map(q => q.armor ?? 'none'))).size).toBe(3)
+    // El clima también cambia, pero lo más frecuente es que esté despejado.
+    expect(kinds(s => s.weather)).toBe(6); expect(shows.filter(s => s.weather === 'clear').length / shows.length).toBeGreaterThan(0.3)
     expect([kinds(s => s.land), kinds(s => s.scale), kinds(s => s.plan)]).toEqual([6, 2, 4])
     expect(kinds(s => JSON.stringify(s.ground))).toBeGreaterThan(40)
     expect(kinds(s => s.seed)).toBe(shows.length)

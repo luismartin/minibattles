@@ -8,6 +8,7 @@ import { isEngine } from './sim/formation'
 import type { ArmorId } from './sim/armor'
 import type { MountId } from './sim/mounts'
 import { WEAPONS } from './sim/weapons'
+import { WEATHER, type WeatherId } from './sim/weather'
 import { LANDS, type Land } from './presets'
 
 /** Segundos de descanso entre batallas. */
@@ -16,7 +17,7 @@ export const REST = 10
 export const LIMIT = 240
 
 export interface Rules { friendlyFire: boolean; fleeRatio: number; escape: boolean; pauses: Record<string, number> }
-export interface Show { kind: string; plan: Plan; land: string; ground: Land; scale: number; seed: number; squads: Squad[]; rules: Rules }
+export interface Show { kind: string; plan: Plan; land: string; weather: WeatherId; ground: Land; scale: number; seed: number; squads: Squad[]; rules: Rules }
 
 type Rnd = () => number
 /** `share`: parte de la fuerza de su ejército. `wings`: se reparte entre los dos flancos. */
@@ -36,6 +37,8 @@ interface Kind {
   ring?: number
   /** Cuánto se rebaja además el segundo si lleva mando, porque aquí sus muros o sus cuadros le valen mucho más. */
   drill?: number
+  /** Y lo que cambia la fuerza del segundo con cada clima que favorece a uno de los dos. */
+  sway?: Partial<Record<WeatherId, number>>
   /** Armas que aquí disparan más despacio, para que no acaben en segundos: cuántas veces más. */
   slow?: Record<string, number>
   /** Los dos ejércitos. En una emboscada o un cerco, el primero es el que ataca desde fuera. */
@@ -74,7 +77,7 @@ export const KINDS: Kind[] = [
     armies: r => [[{ weapon: 'pica', share: 5 }, { weapon: pick(r, ['lanza', 'arco']), share: 2 }], [{ weapon: 'espada', share: 5, shield: r() < 0.5 }, { weapon: 'espada', share: 1, mount: 'horse', wings: true }]],
   },
   {
-    name: 'Carga de caballería', size: [240, 750], lands: [...OPEN, 'Aldea'], plans: ['frente', 'frente', 'cerco'], gap: [20, 28], edge: 0.9, ring: 1.02, drill: 0.8,
+    name: 'Carga de caballería', size: [240, 750], lands: [...OPEN, 'Aldea'], plans: ['frente', 'frente', 'cerco'], gap: [20, 28], edge: 0.9, ring: 1.02, drill: 0.8, sway: { mud: 0.93, storm: 0.94 },
     armies: r => [[{ weapon: pick(r, ['espada', 'espada', 'pica']), share: 6, mount: 'horse' }], [{ weapon: 'pica', share: 3 }, { weapon: 'espada', share: 4, shield: r() < 0.5 }, { weapon: 'arco', share: 2 }]],
   },
   {
@@ -85,7 +88,7 @@ export const KINDS: Kind[] = [
     },
   },
   {
-    name: 'Arqueros a caballo', size: [220, 620], lands: ['Llanura', 'Colinas'], plans: ['frente', 'cerco'], gap: [22, 30], edge: 0.82, drill: 0.75,
+    name: 'Arqueros a caballo', size: [220, 620], lands: ['Llanura', 'Colinas'], plans: ['frente', 'cerco'], gap: [22, 30], edge: 0.82, drill: 0.75, sway: { rain: 1.02, mud: 0.845, fog: 1.05, storm: 1.05 },
     armies: () => [[{ weapon: 'arco', share: 4, mount: 'horse' }, { weapon: 'espada', share: 2, mount: 'horse', wings: true }], [{ weapon: 'espada', share: 5, shield: true }, { weapon: 'arco', share: 2 }]],
   },
   {
@@ -115,15 +118,15 @@ export const KINDS: Kind[] = [
     },
   },
   {
-    name: 'Metralletas contra una turba', size: [450, 1100], lands: [...OPEN, 'Aldea'], plans: ['frente', 'cerco'], gap: [20, 30], edge: 0.65, ring: 0.89,
+    name: 'Metralletas contra una turba', size: [450, 1100], lands: [...OPEN, 'Aldea'], plans: ['frente', 'cerco'], gap: [20, 30], edge: 0.65, ring: 0.89, sway: { mud: 0.91, fog: 1.1 },
     armies: r => [[{ weapon: 'punos', share: 4 }, { weapon: 'garrote', share: 3 }], [{ weapon: 'espada', share: 3, shield: true, tight: true }, { weapon: pick(r, ['metralleta', 'rifle']), share: 4 }]],
   },
   {
-    name: 'Emboscada', size: [240, 700], lands: ['Bosque', 'Montaña', 'Pedregal'], plans: ['emboscada'], edge: 0.95,
+    name: 'Emboscada', size: [240, 700], lands: ['Bosque', 'Montaña', 'Pedregal'], plans: ['emboscada'], edge: 0.95, sway: { rain: 0.97, storm: 0.96 },
     armies: r => [[{ weapon: 'garrote', share: 3 }, { weapon: 'espada', share: 2 }, { weapon: pick(r, ['arco', 'lanza']), share: 1 }], [{ weapon: 'espada', share: 5, shield: true }, { weapon: 'pica', share: 1 }]],
   },
   {
-    name: 'Cercados', size: [240, 700], lands: ALL, plans: ['cerco'], edge: 1.02,
+    name: 'Cercados', size: [240, 700], lands: ALL, plans: ['cerco'], edge: 1.02, sway: { mud: 0.94 },
     armies: r => [[{ weapon: 'espada', share: 4 }, { weapon: 'garrote', share: 2 }], [{ weapon: 'pica', share: 3 }, { weapon: 'espada', share: 3, shield: true }, { weapon: pick(r, ['arco', 'lanza']), share: 2 }]],
   },
   {
@@ -206,14 +209,16 @@ function around(outer: Unit[], inner: Unit[], sides: number, far: number, slim: 
 }
 
 /** Monta una batalla de una clase, con todo lo demás al azar y como mucho `most` soldados. Deja puesto el tamaño de su tablero. */
-export function stage(kind: Kind, most: number, r: Rnd = Math.random, not = ''): Show {
+export function stage(kind: Kind, most: number, r: Rnd = Math.random, not = '', sky?: WeatherId): Show {
   const land = pick(r, kind.lands.filter(l => l !== not))
   const [lo, hi] = kind.size, total = Math.min(most, lo * (hi / lo) ** r()), plan = pick(r, kind.plans)
   // Los ejércitos cambian de lado y de color: el primero de la lista no siempre es el bando A.
   const first = r() < 0.5 ? 0 : 1, sides = kind.armies(r)
   // Oficiales y estandartes: casi siempre en los dos ejércitos o en ninguno, y de vez en cuando en uno solo.
   const chiefs = r(), led = chiefs < 0.5 ? [true, true] : chiefs < 0.6 ? [true, false] : chiefs < 0.7 ? [false, true] : [false, false]
-  const edge = ((plan === 'cerco' && kind.ring) || kind.edge) * (led[1] ? kind.drill ?? 1 : 1)
+  // Casi la mitad de las veces está despejado.
+  const calm = r() < 0.45, other = pick(r, WEATHER.slice(1)).id, weather = sky ?? (calm ? 'clear' : other)
+  const edge = ((plan === 'cerco' && kind.ring) || kind.edge) * (led[1] ? kind.drill ?? 1 : 1) * (kind.sway?.[weather] ?? 1)
   sides.forEach((t, i) => { if (led[i]) for (const q of t) q.lead = true })
   // Armaduras: un ejército va sin ellas, con ligeras o lo mejor armado que puede; la pesada, para quien pelea cuerpo a cuerpo.
   for (const army of sides) {
@@ -251,7 +256,7 @@ export function stage(kind: Kind, most: number, r: Rnd = Math.random, not = ''):
   const base = LANDS[land], some = (n: number, max: number) => Math.min(max, Math.round(n * between(r, 0.6, 1.4)))
   const shooters = WEAPONS.filter(x => x.kind !== 'melee'), pace = between(r, 0.8, 1.35)
   return {
-    kind: kind.name, plan, land, scale, seed: Math.floor(r() * 1e9), squads,
+    kind: kind.name, plan, land, weather, scale, seed: Math.floor(r() * 1e9), squads,
     ground: { relief: Math.min(1, base.relief * between(r, 0.7, 1.3)), trees: some(base.trees, 120), rocks: some(base.rocks, 40), houses: some(base.houses, 12) },
     rules: {
       friendlyFire: r() < 0.75, fleeRatio: +between(r, 1.6, 3).toFixed(1), escape: r() < 0.8,

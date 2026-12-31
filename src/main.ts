@@ -5,6 +5,7 @@ import { DT, Sim } from './sim/sim'
 import { Terrain, type Point } from './sim/terrain'
 import { mountInfo, MOUNTS, type MountId } from './sim/mounts'
 import { KNIFE, WEAPONS } from './sim/weapons'
+import { WEATHER, weatherOf, type WeatherId } from './sim/weather'
 import { LANDS, PRESETS, type Land } from './presets'
 import { LIMIT, programme, REST, type Rules } from './demo'
 import { Controls } from './view/controls'
@@ -24,7 +25,10 @@ let nextId = 1
 let squads: Squad[] = []
 let sim: Sim
 let land: Land = { ...LANDS.Colinas }
+let weather: WeatherId = 'clear'
 let seed = 12
+/** Hacia dónde sopla el viento: cambia al generar otro terreno. */
+const bearing = () => (seed * 2.4) % (Math.PI * 2)
 let scale = 1
 let terrain: Terrain
 let mode: 'menu' | 'setup' | 'battle' = 'menu'
@@ -49,7 +53,7 @@ function buildLand() {
     seed, relief: land.relief, paths,
     trees: Math.round(land.trees * area), rocks: Math.round(land.rocks * area), houses: Math.round(land.houses * area),
   })
-  view.setTerrain(terrain)
+  view.setTerrain(terrain, weatherOf(weather), bearing())
 }
 /** Cuántos soldados caben en una tropa según su bando y su montura. */
 const room = (q: Squad) => {
@@ -61,7 +65,7 @@ const total = (t: number) => squads.reduce((s, q) => s + (q.team === t ? q.count
 /** Coloca a los ejércitos. Sin indicar reglas, valen las de los ajustes. */
 function deploy(rules?: Rules) {
   sim = new Sim({
-    squads, terrain, friendlyFire: $<HTMLInputElement>('ff').checked,
+    squads, terrain, weather, bearing: bearing(), friendlyFire: $<HTMLInputElement>('ff').checked,
     fleeRatio: +$<HTMLInputElement>('flee').value, escape: $<HTMLInputElement>('escape').checked, pauses: { ...pauses }, seed: (Math.random() * 2 ** 31) | 0, ...rules,
   })
   pending = 0
@@ -264,7 +268,7 @@ function showResult() {
 // ---------------------------------------------------------------- demostración
 
 /** En marcha: lo que tenía preparado el usuario, los segundos que faltan para la siguiente batalla y si ya manda con sus propias reglas. */
-let demo: { draw: ReturnType<typeof programme>; own: { squads: Squad[]; land: Land; seed: number; scale: number; paths: Point[][] }; rest: number | null; tuned: boolean } | null = null
+let demo: { draw: ReturnType<typeof programme>; own: { squads: Squad[]; land: Land; weather: WeatherId; seed: number; scale: number; paths: Point[][] }; rest: number | null; tuned: boolean } | null = null
 /** Los móviles y las tabletas mueven menos soldados con fluidez. */
 const crowd = () => (matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 600 ? 450 : 1100)
 
@@ -273,18 +277,18 @@ function showDemo(on: boolean) {
   $('back').hidden = on
 }
 function startDemo() {
-  demo = { draw: programme(), own: { squads, land, seed, scale, paths }, rest: null, tuned: false }
+  demo = { draw: programme(), own: { squads, land, weather, seed, scale, paths }, rest: null, tuned: false }
   showDemo(true)
   nextShow()
 }
 function nextShow() {
   if (!demo) return
   const show = demo.draw(crowd())
-  ;({ squads, ground: land, seed, scale } = show)
+  ;({ squads, ground: land, weather, seed, scale } = show)
   paths = []
   demo.rest = null
   buildLand(); deploy(demo.tuned ? undefined : show.rules); drawScore()
-  $('caption').textContent = `${show.kind}. ${show.land}`
+  $('caption').textContent = `${show.kind}. ${show.land}${weather === 'clear' ? '' : `, ${weatherOf(weather).name.toLowerCase()}`}`
   // Entre batallas no se cierra lo que el usuario tenga abierto.
   if (mode === 'battle') { $('result').hidden = true; setPaused(false) } else setMode('battle')
   fit()
@@ -303,7 +307,7 @@ function stepDemo(real: number) {
 /** Devuelve la preparación a como estaba. Los ajustes no se han tocado. */
 function endDemo() {
   if (!demo) return
-  ;({ squads, land, seed, scale, paths } = demo.own)
+  ;({ squads, land, weather, seed, scale, paths } = demo.own)
   demo = null
   showDemo(false)
   setBoard(scale); buildLand()
@@ -399,6 +403,11 @@ const showLand = () => {
 const relandscape = () => { showLand(); buildLand(); deploy() }
 landPick.onchange = () => { land = { ...LANDS[landPick.value] }; relandscape() }
 for (const k of LAND_KEYS) $<HTMLInputElement>(k).oninput = e => { land[k] = +(e.target as HTMLInputElement).value; landPick.value = ''; relandscape() }
+const weatherPick = $<HTMLSelectElement>('weather')
+weatherPick.append(...WEATHER.map(w => el('option', { value: w.id, textContent: w.name })))
+function setWeather(id: WeatherId) { weather = weatherPick.value = id; $('weatherNote').textContent = weatherOf(id).note }
+weatherPick.onchange = () => { setWeather(weatherPick.value as WeatherId); buildLand(); deploy() }
+setWeather('clear')
 $('reseed').onclick = () => { seed = (Math.random() * 1e9) | 0; relandscape() }
 const size = $<HTMLSelectElement>('size')
 size.onchange = () => {
@@ -417,7 +426,7 @@ preset.onchange = () => {
   loadPreset(+preset.value); stopDrawing()
   if (!p.land) { deploy(); return }
   landPick.value = p.land
-  land = { ...LANDS[p.land] }; relandscape()
+  land = { ...LANDS[p.land] }; setWeather(p.weather ?? 'clear'); relandscape()
 }
 addEventListener('keydown', e => {
   if (e.key === 'Escape') {

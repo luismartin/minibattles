@@ -74,6 +74,11 @@ for (const w of ['espada', 'rifle']) it(`R12 R39 2000 contra 2000 en el tablero 
   }
 })
 
+it('R39 1000 contra 1000 en plena tormenta, en terreno abrupto y con caminos', () => {
+  const terrain = new Terrain({ seed: 5, relief: 1, trees: 120, rocks: 40, houses: 12 })
+  expect(measure(battle([{ team: 0, weapon: 'arco', count: 1000, rect: A }, { team: 1, weapon: 'espada', count: 1000, rect: B }], { terrain, weather: 'storm' }), 25)).toBeLessThan(LIMIT)
+})
+
 it('R39 R58 un bosque ardiendo con 1000 contra 1000', () => {
   const terrain = new Terrain({ seed: 5, relief: 0.25, trees: 110, rocks: 6, houses: 10 })
   const s = battle([{ team: 0, weapon: 'espada', count: 1000, rect: A }, { team: 1, weapon: 'espada', count: 1000, rect: B }], { terrain })

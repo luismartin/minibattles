@@ -227,7 +227,8 @@ export function drawSoldiers(sim: Sim, a: number, T: Terrain, colors: THREE.Colo
         A[8] = x; A[9] = oy; A[10] = z
         stand(yaw, tilt)
       } else { // en alto, con el paño ondeando
-        const wave = Math.sin(time * 5 + i) * 0.3, px = LEFT * 0.3, pz = -THICK / 2 - 0.1, high = POLE - 1.35
+        // Con viento, el paño se tiende hacia donde sopla, mire adonde mire quien lo lleva.
+        const gale = sim.sky.gale, wave = gale ? Math.atan2(-sim.gustX, -sim.gustZ) - yaw + Math.sin(time * 13 + i) * 0.16 : Math.sin(time * 5 + i) * 0.3, px = LEFT * 0.3, pz = -THICK / 2 - 0.1, high = POLE - 1.35
         block(out.held, held++, px, POLE / 2 - 0.6, pz, 0, 0, 0.09, POLE, 0.09)
         paint(1); block(out.limbs, limbs++, px - Math.sin(wave), high, pz - Math.cos(wave), wave, 0, 0.08, 1.5, 2)
         tint(GOLD); block(out.limbs, limbs++, px - Math.sin(wave), high, pz - Math.cos(wave), wave, 0, 0.1, 0.4, 2)

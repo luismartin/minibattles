@@ -8,6 +8,7 @@ import { Sim, St } from '../src/sim/sim'
 import type { Squad } from '../src/sim/formation'
 import { FLAT, Terrain } from '../src/sim/terrain'
 import { WEAPONS } from '../src/sim/weapons'
+import { WEATHER } from '../src/sim/weather'
 import { LANDS, PRESETS } from '../src/presets'
 import { LIMIT } from '../src/demo'
 import type { View } from '../src/view/scene'
@@ -235,6 +236,44 @@ describe('interfaz', () => {
     expect(box().disabled).toBe(true)
     tick(16)
     expect(mesh('shields').count).toBe(0)
+  })
+
+  it('R100 el clima se elige junto al terreno, dice lo que hace y se aplica; de partida, despejado', () => {
+    const pick = $<HTMLSelectElement>('weather')
+    expect(pick.closest('section, .land')).toBe($('land').closest('section, .land'))
+    expect([...pick.options].map(o => o.textContent)).toEqual(['Despejado', 'Lluvia', 'Barro', 'Viento', 'Niebla', 'Tormenta'])
+    expect(pick.value).toBe('clear'); expect(mb.sim.sky.id).toBe('clear')
+    const said = new Set<string>()
+    for (const w of WEATHER) {
+      set(pick, w.id)
+      expect(mb.sim.sky.id).toBe(w.id); said.add($('weatherNote').textContent!)
+      // El viento sopla igual al volver a desplegar: solo cambia con otro terreno.
+      const blows = [mb.sim.gustX, mb.sim.gustZ]
+      $('ff').dispatchEvent(new Event('change'))
+      expect([mb.sim.gustX, mb.sim.gustZ]).toEqual(blows); expect(Math.hypot(...blows)).toBeCloseTo(w.gale)
+    }
+    expect(said.size).toBe(WEATHER.length)
+    set(pick, 'clear')
+  })
+
+  it('R100 hay ejemplos con cada clase de clima, que se monta al elegirlos y se quita al elegir otro', () => {
+    const pick = $<HTMLSelectElement>('preset')
+    for (const w of ['mud', 'wind', 'fog', 'storm']) {
+      const k = PRESETS.findIndex(p => p.weather === w)
+      expect(k, w).toBeGreaterThan(-1)
+      set(pick, String(k)); expect($<HTMLSelectElement>('weather').value).toBe(w); expect(mb.sim.sky.id).toBe(w)
+    }
+    set(pick, String(PRESETS.findIndex(p => p.land && !p.weather))); expect(mb.sim.sky.id).toBe('clear')
+    set(pick, '0')
+  })
+
+  it('R105 el suelo, la luz, la lluvia y la niebla cambian con el clima, y con el despejado vuelven a estar como siempre', () => {
+    const v = mb.view as unknown as { sun: THREE.Light; dome: THREE.Light; sky: { rain: THREE.Object3D; gusts: THREE.Object3D; banks: THREE.Object3D[]; group: THREE.Group }; land: { mat: { top: THREE.MeshLambertMaterial } } }
+    const now = () => ({ rain: v.sky.rain.visible, wind: v.sky.gusts.visible, fog: v.sky.banks.some(b => b.parent), dim: v.sun.intensity < 1.5, white: v.land.mat.top.color.getHex() === 0xffffff })
+    const pick = $<HTMLSelectElement>('weather')
+    const want = { rain: { rain: true, wind: false, fog: false, dim: true, white: false }, mud: { rain: false, wind: false, fog: false, dim: false, white: true }, wind: { rain: false, wind: true, fog: false, dim: false, white: true }, fog: { rain: false, wind: false, fog: true, dim: true, white: false }, storm: { rain: true, wind: true, fog: false, dim: true, white: false }, clear: { rain: false, wind: false, fog: false, dim: false, white: true } }
+    for (const [w, seen] of Object.entries(want)) { set(pick, w); expect(now(), w).toEqual(seen) }
+    expect([v.sun.intensity, v.dome.intensity]).toEqual([2.45, 1.15])
   })
 
   it('R65 los ejemplos caben en el tablero, traen los dos bandos y montan su terreno', () => {
@@ -842,7 +881,7 @@ describe('demostración', () => {
   /** Lo que el usuario tiene preparado: tropas, tablero, terreno y reglas. */
   const mine = () => {
     const { friendlyFire, fleeRatio, escape, pauses } = mb.sim.cfg
-    return JSON.stringify([mb.squads, BOARD, mb.sim.terrain.cfg, { friendlyFire, fleeRatio, escape, pauses }])
+    return JSON.stringify([mb.squads, BOARD, mb.sim.terrain.cfg, mb.sim.sky.id, $<HTMLSelectElement>('weather').value, { friendlyFire, fleeRatio, escape, pauses }])
   }
   const saved = () => JSON.stringify([localStorage.getItem('ajustes'), localStorage.getItem('detalle'), $<HTMLInputElement>('ff').checked, $<HTMLInputElement>('flee').value, ...all<HTMLInputElement>('#pauses input').map(e => e.value)])
   const begin = () => { home(); $('demo').click() }
@@ -906,6 +945,7 @@ describe('demostración', () => {
   it('R83 al salir, los ajustes y la preparación siguen como estaban', () => {
     $('play').click()
     set($<HTMLSelectElement>('size'), '1.5'); set($<HTMLSelectElement>('land'), 'Aldea')
+    set($<HTMLSelectElement>('weather'), 'rain')
     set($<HTMLInputElement>('flee'), '4', 'input'); set($<HTMLSelectElement>('level'), 'sencillo')
     const was = mine(), kept = saved()
     for (const leave of [home, () => $('back').click()]) {
@@ -918,7 +958,7 @@ describe('demostración', () => {
       expect(mine()).toBe(was); expect(saved()).toBe(kept)
     }
     home(); $('play').click()
-    set($<HTMLSelectElement>('size'), '1'); $('defaults').click()
+    set($<HTMLSelectElement>('size'), '1'); set($<HTMLSelectElement>('weather'), 'clear'); $('defaults').click()
   })
 
   it('R83 si se cambia una regla durante la demostración, desde entonces mandan las del usuario', () => {

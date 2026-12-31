@@ -1,7 +1,7 @@
 // Juega miles de partidas sin dibujo en todos los núcleos y resume quién queda en pie.
 //   npm run medir -- [semillas por caso] [filtro de ejército] [carpeta donde está el paquete ya compilado]
 //   npm run medir -- demo [semillas por clase] [tope de soldados] [filtro de clase]: las batallas de la demostración
-// Con HUIDA=no, nadie puede escapar del tablero.
+// Con HUIDA=no, nadie puede escapar del tablero. Con CLIMA=rain, mud, wind, fog o storm, ese clima en vez de despejado.
 import { availableParallelism, tmpdir } from 'node:os'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

@@ -9,6 +9,7 @@ import { MOUNTS, type Beast } from './mounts'
 import { Tactic, Tactics } from './tactics'
 import { cross, FLAT, inside, LOOKAHEAD, rayHit, settle, Terrain, tIn, type Prop, topAt } from './terrain'
 import { KNIFE, WEAPONS, weaponIndex, type Weapon } from './weapons'
+import { ALLOW, BOG, DRIFT, SLOG, weatherOf, type Weather, type WeatherId } from './weather'
 
 export const DT = 1 / 30
 export const G = 9.8
@@ -29,6 +30,9 @@ export interface BattleConfig {
   pauses?: Record<string, number>
   /** Sin terreno, el tablero es llano y vacío. */
   terrain?: Terrain
+  /** Sin clima, está despejado. `bearing`: hacia dónde sopla el viento, en radianes; sin indicar, sale de la semilla. */
+  weather?: WeatherId
+  bearing?: number
 }
 export interface Tracer { x: number; y: number; z: number; tx: number; ty: number; tz: number }
 export interface Blast { x: number; y: number; z: number; r: number }
@@ -179,6 +183,9 @@ export class Sim {
   private fray: { x: number; z: number } | null = null
   private guests = new Map<Prop, [number, number]>()
   readonly terrain: Terrain
+  readonly sky: Weather
+  /** Fuerza y dirección del viento; de largo, de 0 a 1. */
+  readonly gustX: number; readonly gustZ: number
   /** Obstáculo que cada soldado está rodeando, y por qué lado. */
   private readonly around: (Prop | null)[]; private readonly side: Int8Array
 
@@ -241,6 +248,9 @@ export class Sim {
     this.next = new Int32Array(n); this.bnext = new Int32Array(n)
     this.terrain = cfg.terrain ?? new Terrain(FLAT)
     this.terrain.restore()
+    this.sky = weatherOf(cfg.weather)
+    const bearing = cfg.bearing ?? (cfg.seed ?? 1) * 2.4
+    this.gustX = Math.sin(bearing) * this.sky.gale; this.gustZ = Math.cos(bearing) * this.sky.gale
     this.cornered = new Uint8Array(n)
     this.squad = new Uint16Array(n); this.loose = new Uint8Array(cfg.squads.length); this.march = new Float32Array(cfg.squads.length).fill(1)
     this.seen = new Uint8Array(n); this.spotted = f().fill(-99); this.lurk = f(); this.bold = f(); this.ambush = new Uint8Array(n)
@@ -473,7 +483,8 @@ export class Sim {
     if (this.state[i] > St.Flee || this.air[i]) return
     if (this.dread[i]) this.dread[i] = Math.abs(this.dread[i]) < DT / 12 ? 0 : this.dread[i] - Math.sign(this.dread[i]) * (DT / 12)
     if (this.pinned[i]) this.pinned[i] = Math.max(0, this.pinned[i] - DT / RECOVER)
-    const v = Math.sqrt(this.vx[i] ** 2 + this.vz[i] ** 2), m = this.mount[i]
+    // En el barro cuesta lo mismo correr aunque se avance menos.
+    const v = Math.sqrt(this.vx[i] ** 2 + this.vz[i] ** 2) / this.footing(i), m = this.mount[i]
     let k = v < 1 ? TIRE.still : TIRE.stroll
     if (this.mate[i] >= 0) k = TIRE.duel
     else if (this.second[i] >= 0) k = TIRE.harass
@@ -483,7 +494,21 @@ export class Sim {
     else if (this.state[i] === St.Flee && v > 1) k = TIRE.run
     // Unos aguantan más que otros, y la armadura pesa.
     if (k > 0) k *= ARMOR[this.armor[i]].tire * (0.8 + ((i * 37) % 100) / 250)
+    if (k > 0 && this.sky.mud && !this.firm(i)) k *= 1 + this.sky.mud * ((m ? SLOG.mount : SLOG.foot) + SLOG.armor[this.armor[i]])
     this.fatigue[i] = Math.max(0, Math.min(1, this.fatigue[i] + k * DT))
+  }
+
+  /** Pisa firme: va por un camino, que no se embarra. Quien marcha en formación, solo si va por él casi toda la tropa. */
+  private firm(i: number) {
+    if (!this.terrain.roads.length) return false
+    return this.state[i] === St.Fight && !this.loose[this.squad[i]] ? this.march[this.squad[i]] > 1 : this.terrain.onRoad(this.x[i], this.z[i])
+  }
+
+  /** Lo que queda de su paso en el barro: 1, nada lo frena. */
+  private footing(i: number) {
+    if (!this.sky.mud || this.firm(i)) return 1
+    const m = this.mount[i]
+    return 1 - this.sky.mud * ((m ? BOG[m.kind.id as 'horse' | 'elephant'] : WEAPONS[this.weapon[i]].engine ? BOG.engine : BOG.foot) + BOG.armor[this.armor[i]] * (m ? 0.5 : 1))
   }
 
   // ---------------------------------------------------------------- soldados
@@ -543,10 +568,11 @@ export class Sim {
 
   // ---------------------------------------------------------------- vista y refugios
 
-  /** Dos soldados se ven si nada grande (muros, rocas, lomas) se cruza entre sus cabezas. */
+  /** Dos soldados se ven si nada grande (muros, rocas, lomas) se cruza entre sus cabezas y la niebla no los tapa. Aun sin verlo, cada uno avanza hacia el enemigo: lo oye. */
   private look(i: number, t: number): boolean {
     const dx = this.x[t] - this.x[i], dz = this.z[t] - this.z[i], d = Math.hypot(dx, dz)
     if (d < 2) return true
+    if (d > this.sky.view) return false
     const oy = this.y[i] + 1.6
     return this.terrain.ray(this.x[i], oy, this.z[i], dx / d, dz / d, (this.y[t] + 1.5 - oy) / d, d, true) > d - 0.6
   }
@@ -822,7 +848,7 @@ export class Sim {
     if (speed > 0) {
       if (speed > 1) speed *= 1 - SPENT.speed * this.fatigue[i] // el cansado se arrastra
       if (speed > 1) speed *= 1 - (1 - ARMOR[this.armor[i]].speed) * (this.mount[i] ? 0.5 : 1)
-      speed *= 1 - CROUCH.slow * this.crouch(i)
+      speed *= (1 - CROUCH.slow * this.crouch(i)) * this.footing(i)
       const land = this.terrain, formed = this.state[i] === St.Fight && !this.loose[this.squad[i]]
       if (land.roads.length) {
         if (formed) speed *= this.march[this.squad[i]]
@@ -1047,6 +1073,7 @@ export class Sim {
     if (this.blocked[i]) { this.cool[i] = 0.3; return }
     this.idle[i] = 0
 
+    if (this.fizzles(w)) { this.burst[i] = 0; this.cool[i] = this.pause(w) * (0.8 + this.rnd() * 0.4); return }
     this.lunge[i] = 1
     if (w.kind === 'bullet') this.shoot(i, t, w, d)
     else this.lob(i, w, dx, dz, d, this.y[t] + 0.9, this.vx[t], this.vz[t], clear)
@@ -1190,6 +1217,9 @@ export class Sim {
       return false
     })
   }
+
+  /** ¿Se moja la pólvora y falla el disparo? */
+  private fizzles(w: Weapon) { return this.sky.rain > 0 && w.kind !== 'arc' && w.damp > 0 && this.rnd() < w.damp * this.sky.rain }
 
   /** Recarga y munición tras disparar. */
   private spent(i: number, w: Weapon) {
@@ -1358,7 +1388,7 @@ export class Sim {
     const dx = this.x[t] - this.x[i], dz = this.z[t] - this.z[i], d = Math.hypot(dx, dz) || 1, ux = dx / d, uz = dz / d
     const oy = this.y[i] + 1.4
     if (this.terrain.solidAt(this.x[i], oy, this.z[i])) return false // apretado contra la pared, no dispara a través
-    return this.terrain.ray(this.x[i], oy, this.z[i], ux, uz, (this.y[t] + 1.1 - oy) / d, d) > d - 0.6
+    return this.terrain.ray(this.x[i], oy, this.z[i], ux, uz, (this.y[t] + 1.1 - oy) / d, d) > d - 0.6 && d <= this.sky.view
   }
 
   private friendInLine(i: number, ux: number, uz: number, d: number): boolean {
@@ -1414,6 +1444,8 @@ export class Sim {
   private lob(i: number, w: Weapon, dx: number, dz: number, d: number, ty: number, tvx: number, tvz: number, clear: boolean) {
     if (this.shots >= MAX_SHOTS) return
     const oy = this.y[i] + (!w.engine ? 1.6 : w.arc > 0.6 ? 3 : 1.1), dy = ty - oy, dx0 = dx, dz0 = dz
+    // Con viento se apunta a un lado, pero a ojo: cada tiro acierta más o menos con la corrección.
+    const push = this.sky.gale ? 0.5 * DRIFT * w.sail * (ALLOW + this.gauss() * 0.25) : 0
     let ang = 0, v = 0
     for (let k = 0; k < 2; k++) {
       ang = w.arc * Math.min(1, 0.25 + (0.75 * d) / w.range)
@@ -1421,10 +1453,10 @@ export class Sim {
       ang = Math.max(ang, Math.atan2(dy, d) + 0.15)
       v = launchSpeed(d, dy, ang)
       const T = d / (v * Math.cos(ang))
-      dx = dx0 + tvx * T; dz = dz0 + tvz * T
+      dx = dx0 + tvx * T - push * T * T * this.gustX; dz = dz0 + tvz * T - push * T * T * this.gustZ
       d = Math.max(1, Math.hypot(dx, dz))
     }
-    const loose = w.spread * (clear ? 1 : 1.6) // a ciegas se afina menos
+    const loose = w.spread * (clear ? 1 : 1.6) * (w.kind === 'arc' ? 1 + 2 * w.damp * this.sky.rain : 1) // a ciegas, o con la cuerda mojada, se afina menos
     ang += this.gauss() * loose * 0.5
     v *= 1 + this.gauss() * loose
     const a = Math.atan2(dx, dz) + this.gauss() * loose
@@ -1648,9 +1680,9 @@ export class Sim {
   /** Se rompe una vasija ardiendo: arde el suelo, y puede prender lo que haya al lado. */
   private kindle(x: number, y: number, z: number, w: Weapon, team: 0 | 1) {
     if (Math.abs(x) < HALF_X && Math.abs(z) < HALF_Z && y < this.terrain.height(x, z) + 1.5)
-      this.blazes.push({ x, y: this.terrain.height(x, z), z, r: w.radius * 0.8, prop: null, left: w.fire, life: w.fire, hp: 0, team })
+      this.blazes.push({ x, y: this.terrain.height(x, z), z, r: w.radius * 0.8, prop: null, left: w.fire * (1 - 0.5 * this.sky.rain), life: w.fire * (1 - 0.5 * this.sky.rain), hp: 0, team })
     for (const p of this.terrain.props)
-      if (inside(p, x, z, w.radius * 0.6) && y < p.y + p.h + 1 && this.rnd() < (p.kind === 'tree' ? 0.95 : 0.8)) this.ignite(p, team)
+      if (inside(p, x, z, w.radius * 0.6) && y < p.y + p.h + 1 && this.rnd() < (p.kind === 'tree' ? 0.95 : 0.8) * (1 - 0.6 * this.sky.rain)) this.ignite(p, team)
   }
 
   /** Prende un árbol o un edificio. */
@@ -1681,7 +1713,9 @@ export class Sim {
         for (const q of this.terrain.props) {
           if (q.burning || q.kind === 'rock' || q.down) continue
           const d = Math.hypot(Math.max(0, Math.abs(q.x - p.x) - q.hw - p.hw), Math.max(0, Math.abs(q.z - p.z) - q.hd - p.hd))
-          if (d < LEAP && this.rnd() < SPREAD * DT * every) this.ignite(q, b.team)
+          // El viento lleva las llamas más lejos hacia donde sopla, y menos en contra; la lluvia las apaga.
+          const l = Math.hypot(q.x - p.x, q.z - p.z) || 1, along = ((q.x - p.x) * this.gustX + (q.z - p.z) * this.gustZ) / l
+          if (d < LEAP * (1 + 0.9 * along) && this.rnd() < SPREAD * DT * every * (1 + 1.5 * this.sky.gale) * (1 - 0.8 * this.sky.rain)) this.ignite(q, b.team)
         }
       }
       this.scorch(b, DT * every)
@@ -1832,6 +1866,7 @@ export class Sim {
       let gone = false
       for (let s = 0; s < SUB && !gone; s++) {
         this.svy[k] -= G * h
+        if (this.sky.gale && w.sail) { this.svx[k] += DRIFT * w.sail * this.gustX * h; this.svz[k] += DRIFT * w.sail * this.gustZ * h }
         this.sx[k] += this.svx[k] * h; this.sy[k] += this.svy[k] * h; this.sz[k] += this.svz[k] * h
         this.sage[k] += h
         const x = this.sx[k], y = this.sy[k], z = this.sz[k]
@@ -1861,7 +1896,7 @@ export class Sim {
           else if (hit >= 0) {
             const v = Math.hypot(this.svx[k], this.svz[k]) || 1
             // Una flecha de lejos llega sin fuerza.
-            const bite = w.id === 'arco' ? 1 - 0.5 * Math.min(1, (v * this.sage[k]) / w.range) : 1
+            const bite = w.id === 'arco' ? (1 - 0.5 * Math.min(1, (v * this.sage[k]) / w.range)) * (1 - w.damp * this.sky.rain) : 1
             if (y < this.y[hit] || !this.blocks(hit, w.block, this.svx[k] / v, this.svz[k] / v)) this.hurt(hit, w.damage * bite, w.lethal * bite, this.svx[k] / v, this.svz[k] / v, y < this.y[hit] ? 'beast' : 'rider', w.pierce)
           } else this.stuck.push({ x, y: ground ? soil : y, z, vx: this.svx[k], vy: this.svy[k], vz: this.svz[k], weapon: this.sweapon[k] })
         } else if (y < -60) gone = true
