@@ -8,6 +8,10 @@ import { cover, hash } from './land'
 const HIGH = 24
 /** Rapidez de las gotas y de las rachas, en m/s. */
 const FALL = 30, GUST = 24
+/** Tope de gotas o rachas, para que un tablero grande no ahogue a un móvil. */
+const MOST = 6000
+/** Azar de cada gota y de cada racha, echado una sola vez: cinco números por cada una. */
+const DICE = Float32Array.from({ length: MOST * 5 }, (_, i) => hash(Math.floor(i / 5), (i % 5) + 1))
 /** Metros por encima del suelo de cada capa de niebla. */
 const BANKS = [0.5, 2.6]
 
@@ -55,7 +59,7 @@ export class Sky {
     for (const [l, n] of [[this.rain, w.rain ? 2600 + 1200 * w.gale : 0], [this.gusts, w.gale ? 170 : 0]] as const) {
       l.visible = n > 0
       l.geometry.dispose()
-      l.geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(Math.round(n * area) * 6), 3).setUsage(THREE.DynamicDrawUsage))
+      l.geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(Math.min(MOST, Math.round(n * area)) * 6), 3).setUsage(THREE.DynamicDrawUsage))
     }
     for (const b of this.banks) { b.geometry.dispose(); this.group.remove(b) }
     if (w.view < Infinity) {
@@ -82,18 +86,18 @@ export class Sky {
     const wrap = (v: number, half: number) => v - Math.floor((v + half) / (half * 2)) * half * 2
     if (this.rain.visible) {
       const a = this.rain.geometry.getAttribute('position') as THREE.BufferAttribute, p = a.array as Float32Array
-      for (let k = 0; k < a.count / 2; k++) {
-        const y = HIGH - ((hash(k, 1) * HIGH + time * FALL * (0.85 + hash(k, 4) * 0.3)) % HIGH), slant = 0.06 + 0.42 * Math.hypot(wx, wz), l = Math.hypot(wx, wz) || 1
-        const sx = (wx / l || 0.7) * slant, sz = (wz / l || 0.7) * slant, x = wrap(hash(k, 2) * BOARD.width - y * sx, HALF_X), z = wrap(hash(k, 3) * BOARD.depth - y * sz, HALF_Z)
-        p.set([x, y, z, x - sx * 2.4, y + 2.4, z - sz * 2.4], k * 6)
+      const gale = Math.hypot(wx, wz), slant = 0.06 + 0.42 * gale, sx = (gale ? wx / gale : 0.7) * slant, sz = (gale ? wz / gale : 0.7) * slant
+      for (let k = 0, d = 0, o = 0; k < a.count / 2; k++, d += 5, o += 6) {
+        const y = HIGH - ((DICE[d] * HIGH + time * FALL * (0.85 + DICE[d + 3] * 0.3)) % HIGH), x = wrap(DICE[d + 1] * BOARD.width - y * sx, HALF_X), z = wrap(DICE[d + 2] * BOARD.depth - y * sz, HALF_Z)
+        p[o] = x; p[o + 1] = y; p[o + 2] = z; p[o + 3] = x - sx * 2.4; p[o + 4] = y + 2.4; p[o + 5] = z - sz * 2.4
       }
       a.needsUpdate = true
     }
     if (this.gusts.visible) {
       const a = this.gusts.geometry.getAttribute('position') as THREE.BufferAttribute, p = a.array as Float32Array
       for (let k = 0; k < a.count / 2; k++) {
-        const v = GUST * (0.7 + hash(k, 4) * 0.6), x = wrap(hash(k, 2) * BOARD.width + time * v * wx, HALF_X), z = wrap(hash(k, 3) * BOARD.depth + time * v * wz, HALF_Z)
-        const y = 2.5 + hash(k, 1) * 11 + Math.sin(time * 2 + k) * 0.4, long = 2.5 + hash(k, 5) * 3.5
+        const d = k * 5, v = GUST * (0.7 + DICE[d + 3] * 0.6), x = wrap(DICE[d + 1] * BOARD.width + time * v * wx, HALF_X), z = wrap(DICE[d + 2] * BOARD.depth + time * v * wz, HALF_Z)
+        const y = 2.5 + DICE[d] * 11 + Math.sin(time * 2 + k) * 0.4, long = 2.5 + DICE[d + 4] * 3.5
         p.set([x, y, z, x - wx * long, y, z - wz * long], k * 6)
       }
       a.needsUpdate = true
