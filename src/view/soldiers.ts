@@ -80,6 +80,7 @@ export function drawSoldiers(sim: Sim, a: number, T: Terrain, colors: THREE.Colo
   const bar = style === 'bar', outfits = bar || style === 'figure' ? null : wardrobe(sim), face = style === 'face', close = face || style === 'full'
   let limbs = 0, held = 0, shields = 0
   for (let i = 0; i < n; i++) {
+    if (sim.state[i] === St.Gone) { out.trunk.fill(0, i * 16, i * 16 + 16); continue } // escapó: su sitio queda vacío
     const s = sim.state[i], w = WEAPONS[sim.weapon[i]], b = sim.mount[i], flying = sim.air[i] === 1, fallen = s >= St.Dying && !flying
     const x = sim.px[i] + (sim.x[i] - sim.px[i]) * a, z = sim.pz[i] + (sim.z[i] - sim.pz[i]) * a
     let y = sim.py[i] + (sim.y[i] - sim.py[i]) * a, tilt = sim.ptilt[i] + (sim.tilt[i] - sim.ptilt[i]) * a, yaw = sim.heading[i]

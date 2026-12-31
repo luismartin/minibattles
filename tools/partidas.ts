@@ -48,16 +48,17 @@ export function play(army: string, land: string, scale: number, seed: number) {
   let r = seed
   // La mitad de las partidas, en líneas enfrentadas; la otra mitad, colocadas al azar.
   if (seed % 2) squads = randomLayout(squads, () => (r = (r * 16807) % 2147483647) / 2147483647)
-  const s = new Sim({ squads, terrain, friendlyFire: seed % 4 < 2, fleeRatio: 2, seed, pauses: process.env.ARCO ? { arco: +process.env.ARCO } : undefined })
+  const s = new Sim({ squads, terrain, friendlyFire: seed % 4 < 2, fleeRatio: 2, escape: process.env.HUIDA !== 'no', seed, pauses: process.env.ARCO ? { arco: +process.env.ARCO } : undefined })
   // Bajas (dejar de luchar) por proyectil y cuerpo a cuerpo.
   const u = s as unknown as { hurt(...a: unknown[]): void }, hurt = u.hurt.bind(s), downs = { shot: 0, hand: 0 }
   u.hurt = (...h) => { const i = h[0] as number, was = s.state[i]; hurt(...h); if (was < St.Wounded && s.state[i] >= St.Wounded) downs[h[5] ? 'shot' : 'hand']++ }
   while (s.winner < 0 && s.time < 900) { s.step(); s.tracers.length = s.stuck.length = s.blasts.length = s.wrecks.length = 0 }
-  const start: Record<string, number> = {}, left: Record<string, number> = {}
+  const start: Record<string, number> = {}, left: Record<string, number> = {}, gone: Record<string, number> = {}
   for (let i = 0; i < s.n; i++) {
     const q = squads[s.squad[i]], k = q.weapon === 'arco' ? 'arcos' : 'resto'
     start[k] = (start[k] ?? 0) + 1
     if (s.state[i] <= St.Flee) left[k] = (left[k] ?? 0) + 1
+    if (s.state[i] === St.Gone) gone[k] = (gone[k] ?? 0) + 1
   }
-  return { army, land, scale, seed, winner: s.winner, time: Math.round(s.time), start, left, downs }
+  return { army, land, scale, seed, winner: s.winner, time: Math.round(s.time), start, left, gone, downs }
 }

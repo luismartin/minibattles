@@ -10,13 +10,16 @@ import { KNIFE, WEAPONS, weaponIndex, type Weapon } from './weapons'
 
 export const DT = 1 / 30
 export const G = 9.8
-export const enum St { Fight, Flee, Wounded, Dying, Dead }
+/** `Gone`: escapó por el borde; ya no está en el tablero. */
+export const enum St { Fight, Flee, Wounded, Dying, Dead, Gone }
 
 export interface BattleConfig {
   squads: Squad[]
   friendlyFire: boolean
   /** Inferioridad a partir de la cual empiezan las huidas (2 = el doble de enemigos). */
   fleeRatio: number
+  /** ¿Escapa quien huye y alcanza el borde del tablero? Sin indicar, sí. */
+  escape?: boolean
   seed?: number
   /** Segundos entre disparos (o ráfagas) por arma; las que falten usan los de la tabla de armas. */
   pauses?: Record<string, number>
@@ -29,7 +32,7 @@ export interface Blast { x: number; y: number; z: number; r: number }
 export interface Wreck { prop: Prop; what: 'broken' | 'down' | 'charred'; h: number }
 /** Fuego en el suelo o en un objeto. `r`: radio si es en el suelo. */
 export interface Blaze { x: number; y: number; z: number; r: number; prop: Prop | null; left: number; life: number; hp: number; team: 0 | 1 }
-export interface TeamCount { start: number; fight: number; flee: number; wounded: number; dying: number; dead: number }
+export interface TeamCount { start: number; fight: number; flee: number; wounded: number; dying: number; dead: number; gone: number }
 
 const EDGE = 0.4
 /** Celdas finas por lado de cada bloque grueso, y anillos finos que se miran antes de recurrir a los bloques. */
@@ -261,9 +264,9 @@ export class Sim {
   private gauss() { return (this.rnd() + this.rnd() + this.rnd() - 1.5) * 1.6 }
 
   private count(): [TeamCount, TeamCount] {
-    const z = (): TeamCount => ({ start: 0, fight: 0, flee: 0, wounded: 0, dying: 0, dead: 0 })
+    const z = (): TeamCount => ({ start: 0, fight: 0, flee: 0, wounded: 0, dying: 0, dead: 0, gone: 0 })
     const c: [TeamCount, TeamCount] = [z(), z()]
-    const keys = ['fight', 'flee', 'wounded', 'dying', 'dead'] as const
+    const keys = ['fight', 'flee', 'wounded', 'dying', 'dead', 'gone'] as const
     for (let i = 0; i < this.n; i++) { const t = c[this.team[i]]; t.start++; t[keys[this.state[i]]]++ }
     return c
   }
@@ -278,7 +281,7 @@ export class Sim {
     this.crowd.fill(0)
     this.head[0].fill(-1); this.head[1].fill(-1); this.bhead[0].fill(-1); this.bhead[1].fill(-1)
     for (let i = 0; i < this.n; i++) {
-      if (this.state[i] === St.Dead) continue
+      if (this.state[i] >= St.Dead) continue
       const foe = this.mate[i] >= 0 ? this.mate[i] : this.second[i]
       if (foe >= 0) this.crowd[foe]++
       const c = this.cellOf(this.x[i], this.z[i]), h = this.head[this.team[i]]
@@ -296,7 +299,7 @@ export class Sim {
     if (this.tick % 15 === 0) { this.countGuests(); this.findFray(); this.relieve() }
     if (this.tick % 10 === 1) this.pacing()
     if (this.winner < 0) this.morale()
-    for (let i = 0; i < this.n; i++) if (this.state[i] !== St.Dead || this.air[i]) this.unit(i)
+    for (let i = 0; i < this.n; i++) if (this.state[i] < St.Dead || this.air[i]) this.unit(i)
     if (this.gunners.length) this.abandon()
     this.separate()
     for (const b of this.beasts) this.beast(b)
@@ -541,7 +544,8 @@ export class Sim {
     if (this.cover[i] || this.mount[i] || this.mate[i] >= 0 || this.time < this.bold[i]) return
     const w = WEAPONS[this.weapon[i]], foe = WEAPONS[this.weapon[t]]
     if (this.state[i] === St.Flee) {
-      if (d > 9) this.findCover(i, t, 28, true)
+      // Si puede escapar, solo se esconde cuando el refugio le queda más a mano que el borde.
+      if (d > 9) this.findCover(i, t, this.escape ? Math.min(28, this.brink(i)) : 28, true)
     } else if (w.kind !== 'melee') {
       // A cubierto entre disparo y disparo.
       if (!w.engine && this.seen[i] && d > 9 && d < w.range && foe.kind !== 'melee') this.findCover(i, t, 12, false)
@@ -580,7 +584,7 @@ export class Sim {
     this.open[i] = 0
 
     let t = this.target[i]
-    const lost = t < 0 || this.state[t] === St.Dead
+    const lost = t < 0 || this.state[t] >= St.Dead
     const every = WEAPONS[this.weapon[i]].kind === 'melee' ? 12 : 30
     // Escalonado para repartir el coste entre fotogramas.
     const q = this.quarry[i]
@@ -611,10 +615,13 @@ export class Sim {
       this.target[i] = t
     }
     if (s !== St.Fight) this.second[i] = -1
-    if (t < 0 || this.state[t] === St.Dead) { this.vx[i] = this.vz[i] = 0; return }
+    if (t < 0 || this.state[t] >= St.Dead) { this.vx[i] = this.vz[i] = 0; return }
 
     const dx = this.x[t] - this.x[i], dz = this.z[t] - this.z[i], d = Math.hypot(dx, dz) || 0.01
-    if (s === St.Flee) this.cornered[i] = d < (this.cornered[i] ? 5 : 3.5) && this.trapped(i, -dx / d, -dz / d) ? 1 : 0
+    if (s === St.Flee) {
+      const [ax, az] = this.away(i, dx / d, dz / d)
+      this.cornered[i] = d < (this.cornered[i] ? 5 : 3.5) && this.trapped(i, ax, az) ? 1 : 0
+    }
     if (s === St.Fight || (s === St.Flee && this.cornered[i])) this.fight(i, t, dx, dz, d)
     else this.run(i, dx / d, dz / d, d)
   }
@@ -692,10 +699,38 @@ export class Sim {
     this.heading[i] += Math.atan2(Math.sin(d), Math.cos(d)) * (this.mount[i] ? 0.12 : 0.25)
   }
 
-  /** ¿Tiene cortada la huida en esa dirección, por el borde del tablero o por enemigos? */
+  /** ¿Se puede salir del tablero huyendo? Una vez decidida la batalla, ya nadie tiene de qué escapar. */
+  private get escape() { return this.cfg.escape !== false && this.winner < 0 }
+
+  /** Metros hasta el borde más próximo. */
+  private brink(i: number) { return Math.min(HALF_X - Math.abs(this.x[i]), HALF_Z - Math.abs(this.z[i])) }
+
+  /** Hacia dónde huye de un enemigo que está en la dirección (nx, nz): lejos de él y, si puede escapar, hacia el borde que mejor le venga. */
+  private away(i: number, nx: number, nz: number): [number, number] {
+    if (!this.escape) return [-nx, -nz]
+    let best = Infinity, ex = 0, ez = 0
+    for (let k = 0; k < 4; k++) {
+      const s = k & 1 ? 1 : -1, ux = k & 2 ? s : 0, uz = k & 2 ? 0 : s, along = -nx * ux - nz * uz
+      if (along < 0.3) continue // por ahí está el enemigo
+      const far = (k & 2 ? HALF_X - this.x[i] * s : HALF_Z - this.z[i] * s) * (1.6 - along)
+      if (far < best) { best = far; ex = ux; ez = uz }
+    }
+    const ax = ex - nx, az = ez - nz, l = Math.hypot(ax, az)
+    return [ax / l, az / l]
+  }
+
+  /** Quien huye y llega al borde sale del tablero y no vuelve; si va montado, con su animal. */
+  private flee(i: number) {
+    if (!this.escape || this.brink(i) > EDGE + this.bulk[i] + 0.05) return
+    this.state[i] = St.Gone
+    this.cover[i] = null
+    this.vx[i] = this.vz[i] = 0
+  }
+
+  /** ¿Tiene cortada la huida en esa dirección, por enemigos o, si no puede escapar, por el borde del tablero? */
   private trapped(i: number, ax: number, az: number): boolean {
     const x = this.x[i], z = this.z[i]
-    if ((Math.abs(x) > HALF_X - 2.5 && ax * x > 0 && Math.abs(ax) > 0.35) || (Math.abs(z) > HALF_Z - 2.5 && az * z > 0 && Math.abs(az) > 0.35)) return true
+    if (!this.escape && ((Math.abs(x) > HALF_X - 2.5 && ax * x > 0 && Math.abs(ax) > 0.35) || (Math.abs(z) > HALF_Z - 2.5 && az * z > 0 && Math.abs(az) > 0.35))) return true
     let found = false
     this.near(x, z, j => {
       if (found || this.team[j] === this.team[i] || this.state[j] !== St.Fight) return
@@ -709,25 +744,28 @@ export class Sim {
     const wounded = this.state[i] === St.Wounded
     const den = this.cover[i]
     if (den && !wounded) {
-      // Escondido: recupera el aliento mientras no lo encuentren.
-      if (this.lie(i, Math.max(2.2, 5.2 - this.timer[i] * 0.16))) {
+      // Escondido: recupera el aliento mientras no lo encuentren. Descansado y sin nadie cerca, sigue hacia el borde si puede escapar.
+      const rested = this.escape && this.settled[i] === 1 && this.timer[i] <= 0 && d > 15
+      if (!rested && this.lie(i, Math.max(2.2, 5.2 - this.timer[i] * 0.16))) {
         this.timer[i] = this.settled[i] ? Math.max(0, this.timer[i] - DT * 2) : this.timer[i] + DT
         this.turn(i, Math.hypot(this.vx[i], this.vz[i]) > 0.5 ? Math.atan2(this.vx[i], this.vz[i]) : Math.atan2(dx, dz))
         return
       }
-      this.leaveCover(i, 4)
+      this.leaveCover(i, rested ? 20 : 4)
     }
     let speed = 0.55
     if (!wounded) {
       this.timer[i] += DT // cansancio
       speed = Math.max(2.2, 5.2 - this.timer[i] * 0.16) * ((this.mount[i]?.kind.charge ?? 5.2) / 5.2)
     }
-    let ax = -dx, az = -dz
-    // Contra el borde se desliza por él en lugar de empujar hacia el vacío.
-    if (Math.abs(this.x[i]) > HALF_X - 2 && ax * this.x[i] > 0) { ax = 0; az = Math.sign(az || 1) }
-    if (Math.abs(this.z[i]) > HALF_Z - 2 && az * this.z[i] > 0) { az = 0; if (ax) ax = Math.sign(ax) }
+    let [ax, az] = this.away(i, dx, dz)
+    if (!this.escape) { // contra el borde se desliza por él en lugar de empujar hacia el vacío
+      if (Math.abs(this.x[i]) > HALF_X - 2 && ax * this.x[i] > 0) { ax = 0; az = Math.sign(az || 1) }
+      if (Math.abs(this.z[i]) > HALF_Z - 2 && az * this.z[i] > 0) { az = 0; if (ax) ax = Math.sign(ax) }
+    }
     this.walk(i, ax, az, speed)
     this.turn(i, ax || az ? Math.atan2(ax, az) : Math.atan2(dx, dz))
+    this.flee(i)
   }
 
   private fight(i: number, t: number, dx: number, dz: number, d: number) {
@@ -1199,7 +1237,7 @@ export class Sim {
   /** `part`: a qué da el golpe si va montado; sin indicar, se reparte al azar. */
   private hurt(i: number, damage: number, lethal: number, dx: number, dz: number, part?: 'beast' | 'rider') {
     const s = this.state[i], b = this.mount[i]
-    if (s === St.Dead) return
+    if (s >= St.Dead) return
     this.loose[this.squad[i]] = 1
     if (b && part !== 'rider' && (part || this.rnd() < b.kind.cover)) { this.hurtBeast(b, damage * (0.5 + this.rnd())); return }
     if (s === St.Dying) { this.state[i] = St.Dead; return } // rematado
@@ -1240,6 +1278,7 @@ export class Sim {
     const T = this.terrain
     if (b.rider >= 0) {
       const i = b.rider
+      if (this.state[i] === St.Gone) return // se fue con su jinete
       b.x = this.x[i]; b.z = this.z[i]; b.vx = this.vx[i]; b.vz = this.vz[i]; b.heading = this.heading[i]
       b.y = this.y[i] - this.seat[i]
     } else if (b.dead) {
@@ -1310,7 +1349,7 @@ export class Sim {
   private trample(b: Beast, v: number) {
     const big = b.kind.id === 'elephant', fx = Math.sin(b.heading), fz = Math.cos(b.heading), hits: number[] = []
     this.near(b.x, b.z, j => {
-      if (j === b.rider || this.state[j] === St.Dead || this.air[j]) return
+      if (j === b.rider || this.state[j] >= St.Dead || this.air[j]) return
       // Con jinete solo arrolla enemigos; desbocado, a cualquiera.
       if (this.team[j] === b.team && (b.rider >= 0 || !this.cfg.friendlyFire)) return
       if (!big && (this.mount[j] || this.state[j] === St.Dying || (this.state[j] !== St.Flee && this.timer[j] > 0))) return
@@ -1352,6 +1391,7 @@ export class Sim {
   private explode(x: number, y: number, z: number, w: Weapon, team: number) {
     this.blasts.push({ x, y, z, r: w.radius })
     for (let i = 0; i < this.n; i++) {
+      if (this.state[i] === St.Gone) continue
       const dx = this.x[i] - x, dz = this.z[i] - z
       if (Math.abs(dx) > w.radius || Math.abs(dz) > w.radius) continue
       const d = Math.hypot(dx, this.y[i] - this.seat[i] - y, dz)
@@ -1466,7 +1506,7 @@ export class Sim {
     this.wrecks.push({ prop: p, what, h })
     if (p.kind !== 'house') return
     for (let i = 0; i < this.n; i++) {
-      if (!inside(p, this.x[i], this.z[i], 1.8)) continue
+      if (this.state[i] === St.Gone || !inside(p, this.x[i], this.z[i], 1.8)) continue
       // Los cuerpos del tejado se quedan sin apoyo.
       if (this.y[i] > p.y + 1 && !this.air[i] && !this.mount[i]) { this.air[i] = 1; this.vy[i] = 0; this.spin[i] = this.rnd() * 4 - 2 }
       if (this.team[i] === team && !this.cfg.friendlyFire) continue
@@ -1515,7 +1555,7 @@ export class Sim {
     }
   }
 
-  /** El borde del tablero es un muro invisible, también para quien sale volando. */
+  /** El borde del tablero es un muro invisible, también para quien sale volando. Escapar no es cruzarlo: quien huye desaparece al llegar. */
   private clamp(i: number) {
     const e = EDGE + this.bulk[i], lx = HALF_X - e, lz = HALF_Z - e
     if (Math.abs(this.x[i]) > lx) { this.x[i] = Math.sign(this.x[i]) * lx; this.vx[i] *= -0.3 }
