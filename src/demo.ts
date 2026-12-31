@@ -59,11 +59,11 @@ export const KINDS: Kind[] = [
     },
   },
   {
-    name: 'Muro de escudos', size: [260, 800], lands: ['Llanura', 'Colinas', 'Bosque', 'Montaña'], plans: ['frente'], edge: 1.22,
+    name: 'Muro de escudos', size: [260, 800], lands: ['Llanura', 'Colinas', 'Bosque', 'Montaña'], plans: ['frente'], edge: 1.18,
     armies: r => [[{ weapon: 'espada', share: 5, shield: true, tight: true }, { weapon: 'arco', share: 2 }], [{ weapon: 'garrote', share: 3 }, { weapon: 'espada', share: 3 }, { weapon: pick(r, ['arco', 'lanza']), share: 2 }]],
   },
   {
-    name: 'Falange de picas', size: [260, 900], lands: OPEN, plans: ['frente'], edge: .91,
+    name: 'Falange de picas', size: [260, 900], lands: OPEN, plans: ['frente'], edge: 1,
     armies: r => [[{ weapon: 'pica', share: 5 }, { weapon: pick(r, ['lanza', 'arco']), share: 2 }], [{ weapon: 'espada', share: 5, shield: r() < 0.5 }, { weapon: 'espada', share: 1, mount: 'horse', wings: true }]],
   },
   {
@@ -108,11 +108,11 @@ export const KINDS: Kind[] = [
     },
   },
   {
-    name: 'Metralletas contra una turba', size: [450, 1100], lands: [...OPEN, 'Aldea'], plans: ['frente', 'cerco'], gap: [20, 30], edge: 0.68, ring: 0.92,
+    name: 'Metralletas contra una turba', size: [450, 1100], lands: [...OPEN, 'Aldea'], plans: ['frente', 'cerco'], gap: [20, 30], edge: 0.65, ring: 0.89,
     armies: r => [[{ weapon: 'punos', share: 4 }, { weapon: 'garrote', share: 3 }], [{ weapon: 'espada', share: 3, shield: true, tight: true }, { weapon: pick(r, ['metralleta', 'rifle']), share: 4 }]],
   },
   {
-    name: 'Emboscada', size: [240, 700], lands: ['Bosque', 'Montaña', 'Pedregal'], plans: ['emboscada'], edge: 0.89,
+    name: 'Emboscada', size: [240, 700], lands: ['Bosque', 'Montaña', 'Pedregal'], plans: ['emboscada'], edge: 0.92,
     armies: r => [[{ weapon: 'garrote', share: 3 }, { weapon: 'espada', share: 2 }, { weapon: pick(r, ['arco', 'lanza']), share: 1 }], [{ weapon: 'espada', share: 5, shield: true }, { weapon: 'pica', share: 1 }]],
   },
   {

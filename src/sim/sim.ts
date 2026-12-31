@@ -58,7 +58,7 @@ const ARENA = 1.9
 /** Cuánto más allá del primer enemigo pueden buscar rival quienes cargan en orden abierto. */
 const DRIVE = 6
 /** Cansancio por segundo al batirse, al acosar a quien se bate, a la carrera y al galope; y lo que se recupera quieto y al paso. */
-const TIRE = { duel: 1 / 70, harass: 1 / 110, run: 1 / 60, gallop: 1 / 70, still: -1 / 45, stroll: -1 / 180 }
+const TIRE = { duel: 1 / 26, harass: 1 / 45, run: 1 / 30, gallop: 1 / 45, still: -1 / 40, stroll: -1 / 150 }
 /** Rapidez a partir de la cual un infante corre, en m/s. */
 const RUN = 3.2
 /** Lo que pierde un soldado agotado, de 0 a 1: en la lucha y al moverse. */
@@ -418,6 +418,8 @@ export class Sim {
     else if (this.second[i] >= 0) k = TIRE.harass
     else if (m) { if (v > m.kind.charge * 0.6) k = TIRE.gallop }
     else if (v > RUN) k = TIRE.run * (v / 4)
+    // Huir agota aunque no se corra mucho: si no, sus perseguidores se cansarían antes y no los alcanzarían nunca.
+    else if (this.state[i] === St.Flee && v > 1) k = TIRE.run
     // Unos aguantan más que otros.
     if (k > 0) k *= 0.8 + ((i * 37) % 100) / 250
     this.fatigue[i] = Math.max(0, Math.min(1, this.fatigue[i] + k * DT))

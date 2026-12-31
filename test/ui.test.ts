@@ -11,7 +11,7 @@ import { WEAPONS } from '../src/sim/weapons'
 import { LANDS, PRESETS } from '../src/presets'
 import { LIMIT } from '../src/demo'
 import type { View } from '../src/view/scene'
-import { FACES, Mood, mood } from '../src/view/faces'
+import { FACES, Mood, mood, weariness } from '../src/view/faces'
 import { dress } from '../src/view/outfits'
 import { drawBeasts } from '../src/view/beasts'
 import { DRESSED, drawSoldiers, HELD, type Look } from '../src/view/soldiers'
@@ -732,6 +732,14 @@ describe('figuras de los soldados', () => {
     expect(mood(s, 0, 0, 0)).toBe(Mood.Weary)
     s.mate[0] = 1; expect(mood(s, 0, 0, 0)).toBe(Mood.Weary); expect(mood(s, 0, 1, 0)).toBe(Mood.Shout)
     s.mate[0] = -1; s.state[0] = St.Flee; expect(mood(s, 0, 0, 0)).toBe(Mood.Fear)
+  })
+
+  it('R78 en una batalla corriente se acaba viendo a muchos cansados, pero no a todos', () => {
+    const line = (team: 0 | 1): Squad => ({ id: team, team, weapon: 'espada', count: 400, rect: team ? { x0: 15, z0: -30, x1: 25, z1: 30 } : { x0: -25, z0: -30, x1: -15, z1: 30 } })
+    const s = new Sim({ squads: [line(0), line(1)], friendlyFire: true, fleeRatio: 2, seed: 1 })
+    while (s.time < 45) s.step()
+    const up = [...Array(s.n).keys()].filter(i => s.state[i] === St.Fight), tired = up.filter(i => weariness(s, i) > 0).length / up.length
+    expect(tired).toBeGreaterThan(0.2); expect(tired).toBeLessThan(0.7)
   })
 
   it('R78 el que está a punto de huir se echa atrás y tiembla, con cara de miedo', () => {

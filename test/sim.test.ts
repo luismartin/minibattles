@@ -855,8 +855,9 @@ describe('cuerpo a cuerpo', () => {
       const put = (from: number, count: number, x: number, z: number, wide: number) => { for (let k = 0; k < count; k++) { s.x[from + k] = x + Math.floor(k / wide) * Math.sign(x) * 1.2; s.z[from + k] = z + (k % wide - wide / 2) * 1.2 } }
       put(0, 80, -2, -20, 10); put(80, 6, 1, -20, 6); put(86, 30, -2, 15, 15); put(116, rivals, 1, 15, 15)
       for (let t = 0; t < 25; t += DT) { s.step(); s.hp.fill(100); s.guard.fill(1) }
-      const at = (z: number) => [...Array(80).keys()].filter(i => Math.hypot(s.x[i], s.z[i] - z) < 16).length
-      return { went: at(15), stayed: at(-20) }
+      const at = (z: number, r: number) => [...Array(80).keys()].filter(i => Math.hypot(s.x[i], s.z[i] - z) < r).length
+      // A medio camino no cuenta: ahí se encuentran con los enemigos que vienen de la otra lucha.
+      return { went: at(15, 12), stayed: at(-20, 16) }
     }
     const big = helpers(70, false)
     expect(big.went).toBeGreaterThan(25)
@@ -911,6 +912,13 @@ describe('cansancio', () => {
     expect(rest.fatigue[0]).toBeLessThan(0.6)
     for (let t = 0; t < 40; t += DT) { rest.timer.fill(1); rest.step() }
     expect(rest.fatigue[0]).toBe(0)
+  })
+
+  it('R76 huir cansa aunque no se vaya deprisa', () => {
+    const s = battle(['espada', 1], ['punos', 1], { fleeRatio: 9, escape: false })
+    s.state[0] = St.Flee; s.x[0] = 0; s.x[1] = 12; s.z.fill(0)
+    for (let t = 0; t < 14; t += DT) { s.fatigue[1] = 1; s.brave[0] = 1; s.vx[0] = Math.max(-2.5, Math.min(2.5, s.vx[0])); s.vz[0] = Math.max(-2.5, Math.min(2.5, s.vz[0])); s.step() }
+    expect(s.state[0]).toBe(St.Flee); expect(s.fatigue[0]).toBeGreaterThan(0.2)
   })
 
   it('R76 el caballo al galope también se cansa', () => {

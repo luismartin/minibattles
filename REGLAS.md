@@ -67,7 +67,7 @@ Todo lo que se ha pedido para Minibattles. Cada regla tiene al menos una prueba 
 - **R61** Sin formación cerrada, dos ejércitos que chocan se mezclan: muchos se cuelan entre las líneas enemigas y las parejas luchan separadas, con hueco alrededor.
 - **R62** Una tropa a pie puede luchar en formación cerrada, y entonces mantiene la línea. Los piqueros lo hacen salvo que se diga lo contrario.
 - **R64** Si muchos rodean a unos pocos enemigos y la mayoría solo espera, los que sobran acuden a una lucha cercana sensiblemente mayor. Se quedan los suficientes para terminar la primera, y quien lucha en formación cerrada no se mueve.
-- **R76** Luchar y correr cansan, y parar deja recuperar el aliento. Un soldado cansado pega y se defiende peor, va más despacio y huye antes, así que las tropas de refresco aventajan a las agotadas.
+- **R76** Luchar, correr y huir cansan, y parar deja recuperar el aliento. Un soldado cansado pega y se defiende peor, va más despacio y huye antes, así que las tropas de refresco aventajan a las agotadas.
 - **R77** Un golpe por el flanco hiere más, asusta más y se salta el escudo; por la espalda, todavía más. En orden abierto, quien acosa a un enemigo ocupado lo rodea buscándole la espalda.
 - **R79** El miedo y el ánimo se contagian a los de alrededor. Quien ve huir y caer a los suyos se asusta y, si no lucha en ventaja, acaba huyendo: la línea se rompe por un punto. Quien ve huir al enemigo se crece, y quien huye y se encuentra arropado por los suyos vuelve a la lucha. El pánico no acaba solo con la batalla.
 
