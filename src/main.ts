@@ -218,6 +218,8 @@ function setMode(m: typeof mode) {
   document.body.dataset.mode = m
   $('result').hidden = true
   setPaused(false); openBar(false); openSettings(false)
+  // El botón que se acaba de pulsar ya no se ve: si conserva el foco, se queda con la barra espaciadora y no se puede pausar.
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
 }
 /** En batalla, todas las opciones están recogidas en este menú. */
 function openBar(on: boolean) {

@@ -293,6 +293,7 @@ const LIST: [rule: string, what: string, file: string, find: string, into: strin
   ['R67', 'el detalle no se recuerda', MAIN, "remember('detalle', level.value)", ''],
   ['R67', 'elegir el detalle no cambia el dibujo', MAIN, 'level.value = l; view.setLevel(l)', 'level.value = l'],
   ['R67', 'el nivel sencillo sigue dibujando figuras', VIEW, "return 'bar'", "return 'figure'"],
+  ['R105', 'al empezar, el botón se queda con la barra espaciadora y no se puede pausar', MAIN, 'document.activeElement.blur()', ''],
   ['R37', 'detallados no deja acercarse más que vestidos', VIEW, 'this.fine ? 21 :', 'this.fine ? 14 :'],
   ['R115', 'los detallados se dibujan como los vestidos', VIEW, "return 'fine'", "return 'face'"],
   ['R115', 'el arma de los detallados es de un solo color', MEN, "fine = style === 'fine' && !!out.trims", "fine = false"],

@@ -729,6 +729,13 @@ describe('figuras de los soldados', () => {
     expect(run(true)).toEqual(run(false))
   })
 
+  it('R105 nada más empezar, la barra espaciadora ya pausa la batalla y su clima', () => {
+    const start = $('start'); start.focus(); start.click()
+    ;(document.activeElement ?? document.body).dispatchEvent(Object.assign(new Event('keydown', { bubbles: true, cancelable: true }), { key: ' ' }))
+    expect($('resume').hidden).toBe(false)
+    $('back').click()
+  })
+
   it('R67 el detalle se elige en los ajustes, también en plena batalla, y se recuerda', () => {
     const level = $<HTMLSelectElement>('level')
     expect([...level.options].map(o => o.textContent)).toEqual(['Sencillo', 'Figuras', 'Vestidos', 'Detallados'])
