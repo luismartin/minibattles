@@ -186,6 +186,11 @@ const LIST: [rule: string, what: string, file: string, find: string, into: strin
   ['R66', 'andan sin mover las piernas', MEN, 'fy = -Math.cos(swing) * LEG; fz = Math.sin(swing) * LEG', ''],
   ['R66', 'el arma no se dibuja', VIEW, 'this.commit(arms, n.held)', 'this.commit(arms, 0)'],
   ['R66', 'los brazos se pintan de negro', VIEW, 'limbsColor: array(limbs.instanceColor)', 'limbsColor: new Float32Array(MAX_UNITS * LIMBS * 3)'],
+  ['R66', 'en el duelo el arma apunta hacia un lado', MEN, 'aim = side * (0.7 ', 'aim = side * (2 '],
+  ['R66', 'todos andan con la cabeza agachada', MEN, 'const nod = s === St.Wounded ? 0.35 : 0', 'const nod = 1'],
+  ['R66', 'el brazo del arma cuelga', MEN, 'RIGHT * 0.33, SHOULDER, 0, rx, ry, rz', 'RIGHT * 0.33, SHOULDER, 0, rx, -0.5, 0'],
+  ['R29', 'el jinete lleva las piernas hacia delante', MEN, 'fx = side * 0.42; fz = 0.22', 'fx = side * 0.1; fz = 0.6'],
+  ['R05', 'un edificio a medio romper se dibuja entero', SCAPE, 'if (p.broken) {', 'if (false) {'],
   ['R39', 'de lejos también llevan todo el detalle', VIEW, 'if (this.host.clientHeight / h < DETAIL) return () => false', ''],
   ['R39', 'cada soldado mira a todo el tablero', SIM, 'for (let r = Math.max(0, r0 - 1); r <= Math.min(ROWS - 1, r0 + 1); r++)\n      for (let c = Math.max(0, c0 - 1); c <= Math.min(COLS - 1, c0 + 1); c++)', 'for (let r = 0; r < ROWS; r++)\n      for (let c = 0; c < COLS; c++)'],
 ]
