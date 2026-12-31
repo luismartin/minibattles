@@ -615,6 +615,15 @@ describe('figuras de los soldados', () => {
     expect(ARM_L).toBe(4)
   })
 
+  it('R89 se ve quién está agachado, con cualquier detalle, y sigue pisando el suelo', () => {
+    for (const look of ['bar', 'figure', 'full'] as Look[]) {
+      const s = pair('rifle'), up = draw(s, true, look); s.pinned[0] = 1
+      const low = draw(s, true, look), top = (d: typeof up) => d.whole(0).max.y
+      expect(top(low), look).toBeLessThan(top(up) - 0.25)
+      expect(top(low), look).toBeGreaterThan(0.9)
+      if (look !== 'bar') { expect(low.whole(0).min.y, look).toBeGreaterThan(-0.25); expect(low.whole(0).min.y, look).toBeLessThan(0.1) }
+    }
+  })
   it('R88 el oficial y el estandarte se distinguen con cualquier detalle, también de lejos', () => {
     for (const look of ['bar', 'figure', 'full'] as Look[]) for (const detail of [true, false]) {
       const s = pair(), plain = draw(s, detail, look)

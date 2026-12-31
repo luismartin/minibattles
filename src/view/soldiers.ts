@@ -93,7 +93,9 @@ export function drawSoldiers(sim: Sim, a: number, T: Terrain, colors: THREE.Colo
     const hit = sim.lunge[i] > 0 ? Math.min(1, sim.lunge[i] + back * 4) : 0
     const duel = sim.mate[i] >= 0 && !flying && !fallen, melee = w.kind === 'melee', full = !bar && near(x, y, z)
     const speed = flying || fallen ? 0 : Math.sqrt(sim.vx[i] ** 2 + sim.vz[i] ** 2), v = Math.min(1, speed / 3)
-    const weary = weariness(sim, i), shaken = dismay(sim, i)
+    const weary = weariness(sim, i), shaken = dismay(sim, i), low = sim.crouch(i)
+    /** Altura de la cadera: baja si se agacha. */
+    const hip = LEG * (1 - 0.45 * low)
     const step = time * (s === St.Wounded ? 4 : 9) + i
     if (fallen) {
       if (s === St.Dying) { tilt += Math.sin(time * 4 + i) * 0.05; yaw += Math.sin(time * 2.3 + i * 1.7) * 0.09 } // estertor leve
@@ -103,6 +105,7 @@ export function drawSoldiers(sim: Sim, a: number, T: Terrain, colors: THREE.Colo
       tilt += hit * (duel ? 0.1 : melee ? 0.22 : -0.08)
       // El asustado se echa atrás y tiembla.
       if (shaken) { tilt -= shaken * (duel ? 0.1 : 0.2); yaw += shaken * Math.sin(time * 17 + i * 2.3) * 0.16 }
+      tilt += low * 0.4 // agachado bajo el fuego
       // El cansado se encorva y jadea; más aún si está parado.
       if (weary) tilt += weary * ((duel ? 0.18 : 0.42 - v * 0.14) + Math.sin(time * 5.5 + i * 1.9) * 0.05)
     }
@@ -115,7 +118,7 @@ export function drawSoldiers(sim: Sim, a: number, T: Terrain, colors: THREE.Colo
     const lean = b ? 0 : flying ? tilt : tilt * clamp((Math.abs(tilt) - 0.5) / 0.6)
     A[8] = x; A[10] = z
     // A caballo va sentado sobre el lomo.
-    A[9] = y + (b ? (b.kind.id === 'horse' ? 0.78 : 0.4) : Math.abs(Math.cos(lean)) * LEG + Math.abs(Math.sin(lean)) * (THICK / 2))
+    A[9] = y + (b ? (b.kind.id === 'horse' ? 0.78 : 0.4) : Math.abs(Math.cos(lean)) * hip + Math.abs(Math.sin(lean)) * (THICK / 2))
 
     const base = colors[sim.team[i]], o = i * 3
     // Los caídos se apagan hacia el gris para que se lea quién sigue en pie.
@@ -144,6 +147,7 @@ export function drawSoldiers(sim: Sim, a: number, T: Terrain, colors: THREE.Colo
           // El herido arrastra la izquierda; en guardia, una delante y otra detrás.
           const swing = Math.sin(step) * side * v * (s === St.Wounded ? (side === LEFT ? 0.2 : 0.9) : 0.75) * (1 - guard) + guard * side * (0.3 + hit * 0.25)
           fy = -Math.cos(swing) * LEG; fz = Math.sin(swing) * LEG
+          if (low) { fy = -hip; fz = side * Math.sqrt(LEG * LEG - hip * hip) } // una rodilla delante y otra detrás
         }
         const hx = b?.kind.id === 'horse' ? side * 0.36 : side * 0.14
         if (!wear) { paint(0.8); limb(out.limbs, limbs++, hx, 0, 0, fx, fy, fz, 0.21, LEG); continue }

@@ -77,6 +77,11 @@ const VOICE = 20
 const STEADY = 0.5
 /** Lo que asusta a su tropa la caída de un oficial o de un estandarte. */
 const LOSS = 0.45
+/** Fuego de supresión: a qué distancia de una bala o de una bala de cañón se agacha uno, en metros; cuánto más allá de su radio, una explosión; segundos en recobrarse, y lo que frena y encoge a quien está del todo agachado. */
+const NEARMISS = 1.8
+const SHOCK = 2.2
+const RECOVER = 3.5
+const CROUCH = { slow: 0.6, low: 0.6 }
 /** Lado de cada zona en que se compara dónde sobra gente y dónde falta, y hasta dónde se acude a ayudar. */
 const ZONE = 8
 const RELIEF = 50
@@ -204,6 +209,8 @@ export class Sim {
   private readonly bnext: Int32Array
   /** Oficial (1), portaestandarte (2) o soldado raso (0); y cuánto lo sostienen los que ve: 0,5 por un oficial y otro tanto por un estandarte. */
   readonly rank: Uint8Array; readonly led: Float32Array
+  /** Hasta qué punto lo tiene agachado el fuego enemigo, le dé o no: de 0 a 1. */
+  readonly pinned: Float32Array
   /** Los que mandan, y si seguían en su puesto la última vez que se miró. */
   private readonly chiefs: { i: number; up: boolean }[] = []
   /** Primer soldado de cada tropa: van todos seguidos. */
@@ -232,7 +239,7 @@ export class Sim {
     this.spotter = new Int32Array(n).fill(-1); this.shifts = new Uint8Array(n); this.wary = f()
     this.mate = new Int32Array(n).fill(-1); this.second = new Int32Array(n).fill(-1); this.crowd = new Uint8Array(n)
     this.guard = f().fill(1); this.beat = f(); this.idle = f(); this.bout = new Uint8Array(n); this.open = new Uint8Array(n); this.queue = new Uint8Array(n); this.shield = new Uint8Array(n)
-    this.fatigue = f(); this.dread = f(); this.rank = new Uint8Array(n); this.led = f()
+    this.fatigue = f(); this.dread = f(); this.rank = new Uint8Array(n); this.led = f(); this.pinned = f()
     this.quarry = new Int32Array(n).fill(-1)
     this.errand = new Int32Array(n).fill(-1); this.waited = new Float32Array(n)
     this.tight = new Uint8Array(n); this.veer = new Int8Array(n)
@@ -443,10 +450,17 @@ export class Sim {
     }
   }
 
+  /** Le pasa cerca un disparo enemigo: se encoge. A caballo no hay cómo. */
+  private daunt(i: number, amount: number) { if (!this.mount[i] && this.state[i] === St.Fight) this.pinned[i] = Math.min(1, this.pinned[i] + amount) }
+
+  /** Cuánto se agacha de verdad, de 0 a 1: ni quien se bate ni quien ha echado a correr. */
+  crouch(i: number) { return this.pinned[i] && this.state[i] === St.Fight && this.mate[i] < 0 && this.second[i] < 0 && !this.air[i] && !this.mount[i] ? this.pinned[i] : 0 }
+
   /** Luchar y correr cansan; quieto se recupera el aliento, y al paso, muy poco. El susto se pasa solo. */
   private tire(i: number) {
     if (this.state[i] > St.Flee || this.air[i]) return
     if (this.dread[i]) this.dread[i] = Math.abs(this.dread[i]) < DT / 12 ? 0 : this.dread[i] - Math.sign(this.dread[i]) * (DT / 12)
+    if (this.pinned[i]) this.pinned[i] = Math.max(0, this.pinned[i] - DT / RECOVER)
     const v = Math.sqrt(this.vx[i] ** 2 + this.vz[i] ** 2), m = this.mount[i]
     let k = v < 1 ? TIRE.still : TIRE.stroll
     if (this.mate[i] >= 0) k = TIRE.duel
@@ -795,6 +809,7 @@ export class Sim {
     }
     if (speed > 0) {
       if (speed > 1) speed *= 1 - SPENT.speed * this.fatigue[i] // el cansado se arrastra
+      speed *= 1 - CROUCH.slow * this.crouch(i)
       const land = this.terrain, formed = this.state[i] === St.Fight && !this.loose[this.squad[i]]
       if (land.roads.length) {
         if (formed) speed *= this.march[this.squad[i]]
@@ -1335,10 +1350,12 @@ export class Sim {
         if (j === i) return
         const rx = this.x[j] - ox, rz = this.z[j] - oz, along = rx * ux + rz * uz
         if (along < 0.3 || along > end) return
+        const off = Math.abs(rx * uz - rz * ux)
+        if (w.daunt && off < NEARMISS && Math.abs(along - s) <= CELL / 2 && this.team[j] !== this.team[i]) this.daunt(j, w.daunt)
         if (this.team[j] === this.team[i] && (!this.cfg.friendlyFire || along < 7)) return // tira entre los huecos de su fila
-        if (Math.abs(rx * uz - rz * ux) > 0.38 + this.bulk[j] * 0.8) return
+        if (off > 0.38 + this.bulk[j] * 0.8) return
         const h = oy + slope * along - this.y[j]
-        if (h < -this.seat[j] || h > (this.state[j] === St.Dying ? 0.4 : 1.8)) return
+        if (h < -this.seat[j] || h > (this.state[j] === St.Dying ? 0.4 : 1.8 - CROUCH.low * this.crouch(j))) return
         end = along; hit = j; low = h < 0
       })
     }
@@ -1550,8 +1567,9 @@ export class Sim {
     this.blasts.push({ x, y, z, r: w.radius })
     for (let i = 0; i < this.n; i++) {
       if (this.state[i] === St.Gone) continue
-      const dx = this.x[i] - x, dz = this.z[i] - z
-      if (Math.abs(dx) > w.radius || Math.abs(dz) > w.radius) continue
+      const dx = this.x[i] - x, dz = this.z[i] - z, reach = w.radius * SHOCK
+      if (Math.abs(dx) > reach || Math.abs(dz) > reach) continue
+      if (this.team[i] !== team && dx * dx + dz * dz < reach * reach) this.daunt(i, w.daunt)
       const d = Math.hypot(dx, this.y[i] - this.seat[i] - y, dz)
       if (d > w.radius) continue
       const dead = this.state[i] === St.Dead
@@ -1785,7 +1803,7 @@ export class Sim {
           let best = 0.5
           this.near(x, z, j => {
             if (this.team[j] === this.steam[k] && (!this.cfg.friendlyFire || this.sage[k] < 0.35)) return
-            const top = this.state[j] === St.Dying ? 0.4 : 1.85
+            const top = this.state[j] === St.Dying ? 0.4 : 1.85 - CROUCH.low * this.crouch(j)
             if (y < this.y[j] - this.seat[j] || y > this.y[j] + top) return
             const d = Math.hypot(this.x[j] - x, this.z[j] - z) - this.bulk[j]
             if (d < best) { best = d; hit = j }
@@ -1836,6 +1854,8 @@ export class Sim {
     if (v > 5) {
       const ux = this.svx[k] / v, uz = this.svz[k] / v, force = Math.min(1, v / 20)
       this.near(x, z, j => {
+        // Lo que tarda en pasar de largo reparte el susto entre varios pasos.
+        if (this.team[j] !== this.steam[k] && y < this.y[j] + 3 && Math.hypot(this.x[j] - x, this.z[j] - z) < NEARMISS + w.solid) this.daunt(j, w.daunt * v * h / NEARMISS)
         if (j === this.slast[k] || this.state[j] >= St.Dying || this.air[j]) return
         if (this.team[j] === this.steam[k] && (!this.cfg.friendlyFire || this.sage[k] < 0.35)) return
         if (y - r > this.y[j] + 1.85 || y + r < this.y[j] - this.seat[j] || Math.hypot(this.x[j] - x, this.z[j] - z) > w.solid + this.bulk[j]) return
