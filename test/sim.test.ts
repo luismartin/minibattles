@@ -1207,7 +1207,7 @@ describe('fuego de supresión', () => {
     const s = range('metralleta', [1.2, 0]); s.x[2] = 45; (s as unknown as { buildGrid(): void }).buildGrid()
     ;(s as unknown as Inner).shoot(0, 2, aim, 45) // dispara al de detrás, y pasa rozando al primero
     expect(s.pinned[1]).toBeCloseTo(aim.daunt); expect(s.hp[1]).toBe(100)
-    const far = range('metralleta', [6, 0]), v = far as unknown as Inner
+    const far = range('metralleta', [3, 0]), v = far as unknown as Inner
     v.shoot(0, 2, aim, 30)
     expect(far.pinned[1]).toBe(0)
     const own = range('metralleta', [1.2, 0]); own.team[1] = 0
