@@ -7,7 +7,7 @@ import { WEAPONS } from '../sim/weapons'
 import { drawBeasts, MAX_PARTS } from './beasts'
 import { drawEngine, MAX_ENGINE_PARTS } from './engines'
 import { Land } from './land'
-import { drawSoldiers, HELD, LIMBS } from './soldiers'
+import { drawSoldiers, DRESSED, HELD } from './soldiers'
 
 const MAX_UNITS = 4000
 const MAX_STUCK = 1500
@@ -18,6 +18,8 @@ const MAX_FLAMES = 1600
 const EDGE_POINTS = 40
 /** Píxeles por metro a partir de los cuales los soldados se dibujan con brazos y piernas. */
 const DETAIL = 8
+/** Y a partir de los cuales se distinguen las prendas pequeñas. */
+const CLOSE = 22
 
 /** Escribe una caja girada (guiñada + cabeceo) en el buffer de instancias. */
 function put(a: Float32Array, i: number, x: number, y: number, z: number, yaw: number, pitch: number, w: number, h: number, l: number) {
@@ -55,6 +57,8 @@ export class View {
 
   // Cámara isométrica: solo giran la guiñada, el zoom y el punto de mira.
   yaw = Math.PI / 4
+  /** Piel y ropa según la época del arma, en vez de todo del color del bando. */
+  dressed = false
   pitch = Math.atan(1 / Math.SQRT2)
   zoom = 1
   readonly look = new THREE.Vector3()
@@ -92,9 +96,9 @@ export class View {
     this.bodies = make(box, new THREE.MeshLambertMaterial(), MAX_UNITS, true)
     this.bodies.receiveShadow = true
     this.bodies.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_UNITS * 3), 3)
-    this.limbs = make(box, new THREE.MeshLambertMaterial(), MAX_UNITS * LIMBS, true)
+    this.limbs = make(box, new THREE.MeshLambertMaterial(), MAX_UNITS * DRESSED, true)
     this.limbs.receiveShadow = true
-    this.limbs.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_UNITS * LIMBS * 3), 3)
+    this.limbs.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_UNITS * DRESSED * 3), 3)
     this.arms = make(box, dark(), MAX_UNITS * HELD, true)
     this.shields = make(box, new THREE.MeshLambertMaterial(), MAX_UNITS, true)
     this.shields.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_UNITS * 3), 3)
@@ -455,7 +459,7 @@ export class View {
     const n = drawSoldiers(sim, a, this.terrain, this.colors, this.near(), {
       trunk: array(bodies.instanceMatrix), trunkColor: array(bodies.instanceColor), limbs: array(limbs.instanceMatrix), limbsColor: array(limbs.instanceColor),
       held: array(arms.instanceMatrix), shields: array(shields.instanceMatrix), shieldsColor: array(shields.instanceColor),
-    }, MAX_UNITS)
+    }, MAX_UNITS, !this.dressed ? 'no' : this.host.clientHeight / this.span() < CLOSE ? 'plain' : 'full')
     this.commit(bodies, n.bodies); this.commit(limbs, n.limbs); this.commit(arms, n.held); this.commit(shields, n.shields)
 
     const m = array(engines.instanceMatrix), col = array(engines.instanceColor)

@@ -1,0 +1,57 @@
+// Muestra del nivel «Vestidos»: npm run dev y abrir /muestra.html. No forma parte del juego.
+import { setBoard } from '../src/sim/board'
+import { Sim } from '../src/sim/sim'
+import { FLAT, Terrain } from '../src/sim/terrain'
+import { Controls } from '../src/view/controls'
+import { View } from '../src/view/scene'
+
+const ERAS: [string, string[]][] = [
+  ['Campesinos', ['punos', 'garrote', 'garrote', 'punos', 'garrote', 'punos']],
+  ['Medieval', ['espada', 'pica', 'arco', 'lanza', 'espada', 'arco']],
+  ['Siglos XVII a XIX', ['canon-bala', 'canon-bala', 'canon-bala']],
+  ['Hacia 1914', ['rifle', 'rifle', 'rifle', 'rifle', 'rifle', 'rifle']],
+  ['Siglo XX', ['metralleta', 'bazooka', 'granada', 'metralleta', 'metralleta', 'granada']],
+]
+/** Metros entre épocas. */
+const GAP = 8
+setBoard(1)
+const view = new View(document.getElementById('stage')!)
+new Controls(view)
+view.setColors('#e5432d', '#2456e6')
+view.dressed = true
+const terrain = new Terrain(FLAT)
+view.setTerrain(terrain)
+
+let id = 0, walking = false
+const at = (team: 0 | 1, weapon: string, x: number, z: number, shield = false) => ({ id: id++, team, weapon, count: 1, shield, rect: { x0: x, x1: x, z0: z, z1: z } })
+const squads = ERAS.flatMap(([, w], e) => w.flatMap((g, k) => ([0, 1] as const).map(t => at(t, g, (e - 2) * GAP + ((k % 3) - 1) * (g === 'canon-bala' ? 2.2 : 1.6), (t ? -1 : 1) * 1.7 + (k > 2 ? -0.8 : 0.8), g === 'espada'))))
+const sim = new Sim({ squads, terrain, friendlyFire: false, fleeRatio: 9, seed: 3 })
+sim.heading.fill(-0.25)
+view.pitch = 0.5; view.yaw = -0.35
+
+const bar = document.getElementById('bar')!
+const button = (text: string, on: () => void, pressed?: () => boolean) => {
+  const b = document.createElement('button')
+  b.textContent = text
+  const show = () => { if (pressed) b.setAttribute('aria-pressed', String(pressed())) }
+  b.onclick = () => { on(); for (const f of all) f() }
+  all.push(show); bar.append(b)
+}
+const all: (() => void)[] = []
+const look = (x: number, zoom: number) => { view.setZoom(zoom); view.zoom = zoom; view.look.set(x, 0, 0) }
+ERAS.forEach(([name], e) => button(name, () => look((e - 2) * GAP, 11)))
+button('Todos', () => look(0, 3.6))
+button('Vestidos', () => { view.dressed = true }, () => view.dressed)
+button('Figuras', () => { view.dressed = false }, () => !view.dressed)
+button('Andar', () => { walking = !walking; sim.vx.fill(walking ? 2 : 0) }, () => walking)
+for (const f of all) f()
+look(0, 3.6)
+Object.assign(window, { view, sim, look })
+let last = performance.now()
+const frame = (now: number) => {
+  if (walking) sim.time += Math.min(0.1, (now - last) / 1000)
+  last = now
+  view.render(sim, 1, 0)
+  requestAnimationFrame(frame)
+}
+requestAnimationFrame(frame)
