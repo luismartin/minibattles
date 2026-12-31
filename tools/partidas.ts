@@ -5,7 +5,8 @@ import { Sim, St } from '../src/sim/sim'
 import { Terrain } from '../src/sim/terrain'
 import { KINDS, LIMIT, stage } from '../src/demo'
 
-type Troop = [weapon: string, count: number, mount?: 'horse' | 'elephant', shield?: boolean]
+type Troop = [weapon: string, count: number, mount?: 'horse' | 'elephant', shield?: boolean, extra?: Partial<Squad>]
+const LED = { lead: true }
 /** Ejércitos: lo que lleva cada bando, de la primera fila a la última. */
 export const ARMIES: Record<string, [Troop[], Troop[]]> = (() => {
   const same = (...t: Troop[]): [Troop[], Troop[]] => [t, t]
@@ -17,6 +18,11 @@ export const ARMIES: Record<string, [Troop[], Troop[]]> = (() => {
     'variado 100 picas + 150 espadas + 50 garrotes + 100 arcos': same(['pica', 100], ['espada', 150], ['garrote', 50], ['arco', 100]),
     'con caballos 200 espadas + 80 jinetes + 100 arcos': same(['espada', 200], ['espada', 80, 'horse'], ['arco', 100]),
     'con escudos 300 espadas + 100 arcos': same(['espada', 300, undefined, true], ['arco', 100]),
+    'con mando 300 espadas + 100 arcos': same(['espada', 300, undefined, false, LED], ['arco', 100, undefined, false, LED]),
+    'mando 200 espadas con / 200 espadas sin': [[['espada', 200, undefined, false, LED]], [['espada', 200]]],
+    'mando 200 espadas con / 210 sin': [[['espada', 200, undefined, false, LED]], [['espada', 210]]],
+    'mando 200 espadas con / 220 sin': [[['espada', 200, undefined, false, LED]], [['espada', 220]]],
+    'mando 100 picas + 150 espadas + 100 arcos con / sin': [[['pica', 100, undefined, false, LED], ['espada', 150, undefined, false, LED], ['arco', 100, undefined, false, LED]], [['pica', 100], ['espada', 150], ['arco', 100]]],
     'duelo 200 espadas / 200 arcos': [[['espada', 200]], [['arco', 200]]],
     'duelo 200 espadas con escudo / 200 arcos': [[['espada', 200, undefined, true]], [['arco', 200]]],
     'duelo 200 picas / 200 arcos': [[['pica', 200]], [['arco', 200]]],
@@ -42,9 +48,9 @@ export function play(army: string, land: string, scale: number, seed: number) {
   const [relief, trees, rocks, houses] = LANDS[land], a = scale * scale
   const terrain = new Terrain({ seed: seed * 17 + 3, relief, trees: Math.round(trees * a), rocks: Math.round(rocks * a), houses: Math.round(houses * a) })
   let id = 0
-  let squads = ARMIES[army].flatMap((troops, team) => troops.map(([weapon, count, mount, shield], row): Squad => {
+  let squads = ARMIES[army].flatMap((troops, team) => troops.map(([weapon, count, mount, shield, extra], row): Squad => {
     const x = (20 + row * 11) * scale, s = team ? 1 : -1, d = Math.min(BOARD.depth / 2 - 3, 12 + count / 14)
-    return { id: id++, team: team as 0 | 1, weapon, count, mount, shield, rect: { x0: Math.min(s * x, s * (x + 8)), x1: Math.max(s * x, s * (x + 8)), z0: -d, z1: d } } as Squad
+    return { id: id++, team: team as 0 | 1, weapon, count, mount, shield, ...extra, rect: { x0: Math.min(s * x, s * (x + 8)), x1: Math.max(s * x, s * (x + 8)), z0: -d, z1: d } } as Squad
   }))
   let r = seed
   // La mitad de las partidas, en líneas enfrentadas; la otra mitad, colocadas al azar.

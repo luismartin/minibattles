@@ -1134,6 +1134,124 @@ describe('moral por contagio', () => {
   }, 30000)
 })
 
+describe('oficiales y estandartes', () => {
+  type Inner = { spread(dt: number): void; command(): void; morale(): void }
+  const led = (count = 40, lead = true, seed = 1, weapon = 'espada') => new Sim({ squads: [{ ...squad(0, weapon, count), lead }, squad(1, 'espada', 120)], friendlyFire: true, fleeRatio: 2, seed })
+  const chief = (s: Sim, r: number) => s.rank.indexOf(r)
+  it('R85 cada tropa que los lleva tiene un oficial y un estandarte por cada 150, en el centro de la formación', () => {
+    const count = (s: Sim, r: number) => [...s.rank].filter(v => v === r).length
+    for (const [n, pairs] of [[5, 0], [6, 1], [40, 1], [300, 2], [900, 6]]) { const s = led(n); expect([count(s, 1), count(s, 2)], `${n}`).toEqual([pairs, pairs]) }
+    expect(led(40, false).rank.some(Boolean)).toBe(false)
+    expect(new Sim({ squads: [{ ...squad(0, 'canon', 8), lead: true }, squad(1, 'espada', 5)], friendlyFire: true, fleeRatio: 2 }).rank.some(Boolean)).toBe(false)
+    const s = led(40), o = chief(s, 1), mid = (a: Float32Array) => a.slice(0, 40).reduce((p, v) => p + v, 0) / 40
+    expect(Math.hypot(s.x[o] - mid(s.x), s.z[o] - mid(s.z))).toBeLessThan(6)
+  })
+  it('R85 a la vista del oficial y del estandarte se asustan menos; lejos o de otra tropa, no', () => {
+    const s = led(40), u = s as unknown as Inner & { scare(i: number, a: number): void }
+    s.x.fill(0, 0, 40); for (let i = 0; i < 40; i++) s.z[i] = 0
+    s.x[0] = 50
+    u.command()
+    expect(s.led[0]).toBe(0); expect(s.led[1]).toBe(1); expect(s.led[60]).toBe(0)
+    u.scare(0, 0.4); u.scare(1, 0.4)
+    expect(s.dread[1]).toBeLessThan(s.dread[0] * 0.6)
+    s.state[chief(s, 2)] = St.Dead; u.command()
+    expect(s.led[1]).toBe(0.5) // solo queda el oficial
+  })
+  it('R85 con ellos aguantan más antes de huir, en inferioridad y ante el pánico', () => {
+    const fled = (lead: boolean, how: 'morale' | 'spread') => {
+      let k = 0
+      for (let seed = 1; seed <= 30; seed++) {
+        const s = led(40, lead, seed), u = s as unknown as Inner
+        for (let i = 0; i < 40; i++) { s.x[i] = (i % 8) * 0.5; s.z[i] = Math.floor(i / 8) }
+        for (let i = 40; i < 160; i++) { s.x[i] = 5 + (i % 4); s.z[i] = (i % 5) }
+        u.command()
+        s.counts[0].start = 100; s.counts[0].fight = 40; s.counts[1].start = 120; s.counts[1].fight = 120
+        for (let t = 0; t < 3; t += how === 'morale' ? DT : 1 / 3) { s.dread.fill(0.7); u[how](1 / 3) }
+        for (let i = 0; i < 40; i++) if (!s.rank[i] && s.state[i] === St.Flee) k++
+      }
+      return k
+    }
+    for (const how of ['morale', 'spread'] as const) { const bare = fled(false, how); expect(bare, how).toBeGreaterThan(100); expect(fled(true, how), how).toBeLessThan(bare * 0.8) }
+  })
+  it('R85 quien huye se rehace antes junto a los suyos si hay un oficial', () => {
+    const back = (lead: boolean) => {
+      let k = 0
+      for (let seed = 1; seed <= 20; seed++) {
+        const s = led(12, lead, seed), u = s as unknown as Inner
+        s.x.fill(-30, 0, 12); s.z.fill(0, 0, 12); s.x.fill(50, 12)
+        s.x[12] = s.x[13] = s.x[14] = s.x[15] = s.x[16] = -30; s.z.fill(0, 12, 17) // cinco enemigos cerca: sin mando son demasiados
+        const i = [...s.rank].findIndex((r, j) => j < 12 && !r)
+        s.state[i] = St.Flee; s.timer[i] = 5
+        for (let t = 0; t < 12; t += 1 / 3) u.spread(1 / 3)
+        if (s.state[i] === St.Fight) k++
+      }
+      return k
+    }
+    expect(back(false)).toBe(0); expect(back(true)).toBeGreaterThan(10)
+  })
+  it('R86 si caen o huyen, los de su tropa que los veían vacilan, una sola vez', () => {
+    for (const end of [St.Dead, St.Wounded, St.Flee]) for (const r of [1, 2]) {
+      const s = led(40), u = s as unknown as Inner
+      s.x.fill(0, 0, 40); s.z.fill(0, 0, 40); s.x[0] = 50
+      const before = s.prowess(1, 60)
+      s.state[chief(s, r)] = end
+      u.command()
+      expect(s.dread[1]).toBeGreaterThan(0.4); expect(s.dread[0]).toBe(0); expect(s.dread[60]).toBe(0)
+      expect(s.prowess(1, 60)).toBeLessThan(before)
+      s.dread.fill(0); u.command()
+      expect(s.dread[1]).toBe(0)
+    }
+  })
+  it('R85 R86 en una batalla igualada, la tropa con mando gana casi siempre; si lo pierde nada más empezar, ya no', () => {
+    const wins = (lost: boolean) => {
+      let k = 0
+      for (let seed = 1; seed <= 16; seed++) {
+        const t = (seed % 2) as 0 | 1, s = new Sim({ squads: [{ ...squad(0, 'espada', 100, 8), lead: t === 0 }, { ...squad(1, 'espada', 100, 8), lead: t === 1 }], friendlyFire: true, fleeRatio: 2, seed })
+        if (lost) for (let i = 0; i < s.n; i++) if (s.rank[i]) s.state[i] = St.Dead
+        if (run(s, 300).winner === t) k++
+      }
+      return k
+    }
+    const kept = wins(false), lost = wins(true)
+    expect(kept).toBeGreaterThan(8); expect(lost).toBeLessThan(kept)
+  }, 30000)
+  it('R87 con mando, los arqueros sin blanco limpio no se lanzan al cuerpo a cuerpo; sin él, algunos sí', () => {
+    const knives = (lead: boolean) => {
+      const s = new Sim({ squads: [{ ...squad(0, 'arco', 20), id: 1, lead }, { ...squad(0, 'espada', 6), id: 2 }, { ...squad(1, 'espada', 6), id: 3 }], friendlyFire: true, fleeRatio: 9, seed: 4 })
+      for (let i = 0; i < 20; i++) { s.x[i] = -30; s.z[i] = i - 10; s.cool[i] = 1 }
+      for (let k = 0; k < 6; k++) { s.x[20 + k] = -0.8; s.x[26 + k] = 0.8; s.z[20 + k] = s.z[26 + k] = k * 3 - 7.5 }
+      let moved = 0
+      for (let t = 0; t < 40; t += DT) {
+        s.step()
+        for (let i = 20; i < 32; i++) { s.hp[i] = 100; s.guard[i] = 1 }
+        for (let i = 0; i < 20; i++) moved = Math.max(moved, s.x[i] + 30)
+      }
+      return { drawn: [...s.weapon.slice(0, 20)].filter(w => w !== WEAPONS.findIndex(a => a.id === 'arco')).length, moved }
+    }
+    expect(knives(false).drawn).toBeGreaterThan(3)
+    const kept = knives(true)
+    expect(kept.drawn).toBe(0); expect(kept.moved).toBeLessThan(4) // y siguen en su sitio
+  })
+  it('R87 si asoma una retaguardia expuesta, el oficial los lleva a todos juntos a por ella', () => {
+    const together = (lead: boolean) => {
+      const s = new Sim({ squads: [{ ...squad(0, 'arco', 20), id: 1, lead }, { ...squad(0, 'espada', 6), id: 2 }, { ...squad(1, 'espada', 6), id: 3 }, { ...squad(1, 'catapulta', 3), id: 4 }], friendlyFire: true, fleeRatio: 9, seed: 4 })
+      // Cada arquero dispararía en un momento distinto: sin mando, cada cual se da cuenta por su cuenta.
+      for (let i = 0; i < 20; i++) { s.x[i] = -30; s.z[i] = i - 10; s.brave[i] = 1; s.cool[i] = 1 + i * 0.6 }
+      for (let k = 0; k < 6; k++) { s.x[20 + k] = -0.8; s.x[26 + k] = 0.8; s.z[20 + k] = s.z[26 + k] = k * 3 - 7.5 }
+      for (let k = 0; k < 3; k++) { s.x[32 + k] = 50; s.z[32 + k] = k * 4 - 4 }
+      for (let t = 0; t < 60; t += DT) {
+        s.step()
+        for (let i = 32; i < 35; i++) s.cool[i] = 9
+        for (let i = 20; i < 32; i++) { s.hp[i] = 100; s.guard[i] = 1 }
+        const going = [...s.quarry.slice(0, 20)].filter(q => q >= 32).length
+        if (going) return going
+      }
+      return 0
+    }
+    expect(together(false)).toBeLessThan(6); expect(together(true)).toBeGreaterThan(14)
+  })
+})
+
 describe('arqueros', () => {
   it('R48 en ejércitos mixtos no suelen quedar solo arqueros, y de lejos la flecha hiere menos', () => {
     let only = 0

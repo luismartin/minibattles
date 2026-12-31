@@ -174,6 +174,21 @@ test.describe('capturas', () => {
     await matches(page, info, 'cansancio')
   })
 
+  for (const [level, zoom] of [['figuras', 5], ['vestidos', 7], ['sencillo', 1.6]] as const) test(`R88 el oficial y el estandarte entre su tropa, con el detalle «${level}»`, async ({ page }, info) => {
+    await open(page, { still: true })
+    await detail(page, level)
+    await pose(page, 'Llanura', [
+      { team: 0, weapon: 'espada', count: 30, x: -5, z: 0, wide: 7, lead: true }, { team: 1, weapon: 'arco', count: 30, x: 5, z: 0, wide: 7, lead: true },
+      { team: 1, weapon: 'espada', count: 8, x: 0, z: -7, mount: 'horse', lead: true },
+    ], { zoom })
+    await put(page, s => {
+      s.time = 0.7
+      const k = s.rank.lastIndexOf(2, 29) // el estandarte de los primeros, caído
+      s.state[k] = 4; s.tilt[k] = s.ptilt[k] = Math.PI / 2
+    })
+    await matches(page, info, `mando-${level}`)
+  })
+
   test('R29 jinetes y elefantes, vivos y caídos', async ({ page }, info) => {
     await open(page, { still: true })
     await pose(page, 'Llanura', [

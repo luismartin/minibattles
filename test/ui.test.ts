@@ -259,9 +259,23 @@ describe('interfaz', () => {
     set($<HTMLSelectElement>('land'), before); set(pick, '0')
   })
 
+  it('R85 los oficiales y estandartes se eligen en el panel, para cualquier tropa menos la artillería', () => {
+    const row = () => all('.team[data-t="0"] .squad')[0], weapon = () => row().querySelector<HTMLSelectElement>('select')!
+    const box = () => [...row().querySelectorAll('label')].find(l => l.textContent === 'Con oficiales y estandartes')?.querySelector('input')
+    for (const w of ['espada', 'arco', 'rifle']) {
+      set(weapon(), w)
+      const on = !box()!.checked
+      box()!.checked = on; box()!.dispatchEvent(new Event('change'))
+      const team = mb.sim.rank.slice(0, mb.squads[0].count)
+      expect([team.includes(1), team.includes(2)], w).toEqual([on, on])
+    }
+    set(weapon(), 'canon')
+    expect(box()).toBeUndefined()
+  })
+
   it('R62 la formación cerrada se elige en el panel, solo a pie y cuerpo a cuerpo', () => {
     const weapon = () => all<HTMLSelectElement>('.team[data-t="0"] .squad select')[0], row = () => all('.team[data-t="0"] .squad')[0]
-    const box = () => [...row().querySelectorAll<HTMLInputElement>('input[type=checkbox]')][1]
+    const box = () => [...row().querySelectorAll('label')].find(l => l.textContent === 'En formación cerrada')?.querySelector('input')!
     set(weapon(), 'espada')
     expect(box().checked).toBe(false); expect(mb.sim.tight[0]).toBe(0)
     box().checked = true; box().dispatchEvent(new Event('change'))
@@ -601,6 +615,20 @@ describe('figuras de los soldados', () => {
     expect(ARM_L).toBe(4)
   })
 
+  it('R88 el oficial y el estandarte se distinguen con cualquier detalle, también de lejos', () => {
+    for (const look of ['bar', 'figure', 'full'] as Look[]) for (const detail of [true, false]) {
+      const s = pair(), plain = draw(s, detail, look)
+      s.rank[0] = 1; const officer = draw(s, detail, look)
+      s.rank[0] = 2; const banner = draw(s, detail, look)
+      const top = (d: typeof plain) => { let y = 0; for (let k = 0; k < d.n.limbs; k++) y = Math.max(y, d.box(d.limbs, k).max.y); return y }
+      expect(officer.n.limbs, `${look} ${detail}`).toBe(plain.n.limbs + 2)
+      expect(top(officer)).toBeGreaterThan(2.1)
+      expect(banner.n.limbs).toBe(plain.n.limbs + 2); expect(banner.n.held).toBe(plain.n.held + 1)
+      expect(top(banner)).toBeGreaterThan(3)
+      s.state[0] = St.Dead; s.tilt[0] = s.ptilt[0] = Math.PI / 2
+      expect(top(draw(s, detail, look))).toBeLessThan(2.1) // al caer, el estandarte va al suelo
+    }
+  })
   it('R47 R66 el escudo va por delante, en el brazo contrario al del arma', () => {
     const s = pair('espada', { shield: true }); s.heading[0] = Math.PI / 2
     const d = draw(s), c = d.box(d.shields, 0).getCenter(new THREE.Vector3()), arms = d.parts(0).slice(3).map(b => b.getCenter(new THREE.Vector3()))
@@ -616,12 +644,14 @@ describe('figuras de los soldados', () => {
     expect(r.getCenter(new THREE.Vector3()).distanceTo(l.getCenter(new THREE.Vector3()))).toBeGreaterThan(0.6)
   })
 
+  /** Lo que llevan de más, con cualquier detalle, oficiales (penacho y capa) y estandartes (paño y franja). */
+  const badges = () => mb.sim.rank.filter(Boolean).length * 2
   it('R39 R66 de lejos se quedan en cabeza y cuerpo, y de cerca solo llevan detalle los que se ven', () => {
     set($<HTMLSelectElement>('size'), '1'); set($<HTMLSelectElement>('preset'), '2')
     mb.view.unframe(); (mb.view as unknown as { goal: null }).goal = null
     mb.view.look.set(0, 0, 0)
     const n = mb.sim.n, count = (zoom: number) => { mb.view.setZoom(zoom); tick(16); return mesh('limbs').count }
-    expect(count(1)).toBe(n)
+    expect(count(1)).toBe(n + badges())
     const all = count(1.5), close = count(7)
     expect(all).toBeGreaterThan(n * 4)
     expect(close).toBeGreaterThan(n); expect(close).toBeLessThan(all * 0.6)
@@ -646,7 +676,7 @@ describe('figuras de los soldados', () => {
     const plain = pieces('figuras')
     $('start').click()
     const sim = mb.sim
-    expect(pieces('sencillo')).toBe(0)
+    expect(pieces('sencillo')).toBe(badges())
     expect(mesh('bodies').count).toBe(sim.n)
     expect(mb.sim).toBe(sim) // la batalla sigue siendo la misma
     $('back').click(); (mb.view as unknown as { goal: null }).goal = null

@@ -71,6 +71,13 @@ Todo lo que se ha pedido para Minibattles. Cada regla tiene al menos una prueba 
 - **R77** Un golpe por el flanco hiere más, asusta más y se salta el escudo; por la espalda, todavía más. En orden abierto, quien acosa a un enemigo ocupado lo rodea buscándole la espalda.
 - **R79** El miedo y el ánimo se contagian a los de alrededor. Quien ve huir y caer a los suyos se asusta y, si no lucha en ventaja, acaba huyendo: la línea se rompe por un punto. Quien ve huir al enemigo se crece, y quien huye y se encuentra arropado por los suyos vuelve a la lucha. El pánico no acaba solo con la batalla.
 
+## Oficiales y estandartes
+
+- **R85** A cada tropa se le pueden dar oficiales y estandartes, uno de cada por cada 150 soldados. Mientras los ven en su puesto, los suyos se asustan y huyen menos, y los que huían se rehacen antes.
+- **R86** Si un oficial o un estandarte cae o huye, los de su tropa que lo veían vacilan.
+- **R87** Con mando a la vista, los arqueros sin blanco limpio no se lanzan por su cuenta al cuerpo a cuerpo: guardan el puesto y, si asoma una retaguardia expuesta, avanzan todos juntos a por ella.
+- **R88** Se distinguen con cualquier detalle y también de lejos: el oficial, por el penacho dorado y la capa clara; el estandarte, por el asta y el paño de su bando.
+
 ## Arqueros
 
 - **R48** Los arqueros no dominan: en ejércitos mixtos no suelen quedar solo ellos. Las flechas pierden fuerza con la distancia.

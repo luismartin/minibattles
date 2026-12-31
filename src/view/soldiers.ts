@@ -7,8 +7,13 @@ import { EYE, LIPS, MOUTH, TEETH, wardrobe, type Piece, type RGB } from './outfi
 
 /** Piezas por soldado además del tronco, como mucho: cabeza, brazos, piernas y carcaj; y vestidos, manos, calzado, prendas y cara. */
 export const DRESSED = 32
-/** Objetos en las manos: el arma y, con el arco, la flecha. */
-export const HELD = 2
+/** Objetos en las manos: el arma y, con el arco, la flecha; y el asta de quien lleva el estandarte. */
+export const HELD = 3
+
+/** Capa del oficial, y su penacho y las franjas del estandarte. */
+const CAPE: RGB = [0.85, 0.83, 0.78], GOLD: RGB = [0.9, 0.55, 0.08]
+/** Alto del asta. */
+const POLE = 4.8
 
 /** Medidas en metros; en pie suman 1,8. Todo se coloca respecto a la cadera. */
 const LEG = 0.78, TRUNK = 0.66, HEAD = 0.36, SHOULDER = 0.56, ARM = 0.66, THICK = 0.3
@@ -199,6 +204,26 @@ export function drawSoldiers(sim: Sim, a: number, T: Terrain, colors: THREE.Colo
         }
       }
       if (close) for (const p of wear.body) if (!b || p[1] > 0) put(p, 0, 0)
+    }
+    if (sim.rank[i] === 1) { // el oficial: penacho dorado y capa clara, que se ven de lejos
+      const top = TRUNK + HEAD
+      tint(GOLD); block(out.limbs, limbs++, 0, top + 0.2, -0.04, 0, nod, 0.14, 0.42, bar ? 0.5 : 0.42)
+      tint(CAPE); block(out.limbs, limbs++, 0, 0.2, -THICK / 2 - 0.12, 0, 0.12 + v * 0.35, 0.66, 1, 0.07)
+    } else if (sim.rank[i] === 2) {
+      if (fallen) { // el asta, por tierra con su paño
+        const oy = A[9]
+        stand(0, 0)
+        A[8] = x + Math.sin(yaw) * 0.5; A[9] = y + 0.08; A[10] = z + Math.cos(yaw) * 0.5
+        block(out.held, held++, 0, 0, 0, yaw + 0.5, 0, 0.09, 0.09, POLE)
+        paint(1); block(out.limbs, limbs++, Math.sin(yaw + 0.5) * 1.3, 0, Math.cos(yaw + 0.5) * 1.3, yaw + 0.5, 0, 1, 0.06, 1.1)
+        A[8] = x; A[9] = oy; A[10] = z
+        stand(yaw, tilt)
+      } else { // en alto, con el paño ondeando
+        const wave = Math.sin(time * 5 + i) * 0.3, px = LEFT * 0.3, pz = -THICK / 2 - 0.1, high = POLE - 1.35
+        block(out.held, held++, px, POLE / 2 - 0.6, pz, 0, 0, 0.09, POLE, 0.09)
+        paint(1); block(out.limbs, limbs++, px - Math.sin(wave), high, pz - Math.cos(wave), wave, 0, 0.08, 1.5, 2)
+        tint(GOLD); block(out.limbs, limbs++, px - Math.sin(wave), high, pz - Math.cos(wave), wave, 0, 0.1, 0.4, 2)
+      }
     }
     if (full && w.id === 'arco') {
       const c = limbs * 3

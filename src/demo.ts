@@ -18,7 +18,7 @@ export interface Show { kind: string; plan: Plan; land: string; ground: Land; sc
 
 type Rnd = () => number
 /** `share`: parte de la fuerza de su ejército. `wings`: se reparte entre los dos flancos. */
-interface Troop { weapon: string; share: number; mount?: MountId; shield?: boolean; tight?: boolean; wings?: boolean }
+interface Troop { weapon: string; share: number; mount?: MountId; shield?: boolean; tight?: boolean; lead?: boolean; wings?: boolean }
 type Plan = 'frente' | 'azar' | 'emboscada' | 'cerco'
 interface Kind {
   name: string
@@ -44,7 +44,7 @@ const WORTH: Record<string, number> = {
   catapulta: 14, 'catapulta-fuego': 14, 'canon-bala': 18, 'canon-granada': 35, canon: 60,
 }
 const RIDE = { foot: 1, horse: 2.2, elephant: 14 }
-const worth = (t: Troop) => WORTH[t.weapon] * RIDE[t.mount ?? 'foot'] * (t.shield ? 1.3 : 1)
+const worth = (t: Troop) => WORTH[t.weapon] * RIDE[t.mount ?? 'foot'] * (t.shield ? 1.3 : 1) * (t.lead ? 1.04 : 1)
 
 const pick = <T>(r: Rnd, list: readonly T[]) => list[Math.min(list.length - 1, Math.floor(r() * list.length))]
 const between = (r: Rnd, a: number, b: number) => a + (b - a) * r()
@@ -205,6 +205,9 @@ export function stage(kind: Kind, most: number, r: Rnd = Math.random, not = ''):
   const edge = (plan === 'cerco' && kind.ring) || kind.edge
   // Los ejércitos cambian de lado y de color: el primero de la lista no siempre es el bando A.
   const first = r() < 0.5 ? 0 : 1, sides = kind.armies(r)
+  // Oficiales y estandartes: casi siempre en los dos ejércitos o en ninguno, y de vez en cuando en uno solo.
+  const chiefs = r(), led = chiefs < 0.5 ? [true, true] : chiefs < 0.6 ? [true, false] : chiefs < 0.7 ? [false, true] : [false, false]
+  sides.forEach((t, i) => { if (led[i]) for (const q of t) q.lead = true })
   const units = (k: number) => {
     const count = (f: number) => sides.map((t, i) => muster(t, f * (i ? edge : 1)))
     let f = total
