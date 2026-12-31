@@ -23,6 +23,7 @@ describe('batallas de la demostración', () => {
     expect(new Set(all.map(q => q.weapon)).size).toBeGreaterThanOrEqual(14)
     expect(new Set(all.map(q => q.mount))).toEqual(new Set(['foot', 'horse', 'elephant']))
     expect(new Set(all.map(q => !!q.shield)).size).toBe(2)
+    expect(new Set(shows.map(s => [0, 1].map(t => s.squads.some(q => q.team === t && q.lead)).join())).size).toBe(4) // con mando los dos, uno o ninguno
     expect([kinds(s => s.land), kinds(s => s.scale), kinds(s => s.plan)]).toEqual([6, 2, 4])
     expect(kinds(s => JSON.stringify(s.ground))).toBeGreaterThan(40)
     expect(kinds(s => s.seed)).toBe(shows.length)

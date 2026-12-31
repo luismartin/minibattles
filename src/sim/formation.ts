@@ -3,10 +3,32 @@ import { mountInfo, type MountId } from './mounts'
 import { WEAPONS } from './weapons'
 
 export interface Rect { x0: number; z0: number; x1: number; z1: number }
-export interface Squad { id: number; team: 0 | 1; weapon: string; count: number; rect: Rect; mount?: MountId; shield?: boolean; /** Formación cerrada; sin indicar, solo los piqueros. */ tight?: boolean }
+export interface Squad { id: number; team: 0 | 1; weapon: string; count: number; rect: Rect; mount?: MountId; shield?: boolean; /** Formación cerrada; sin indicar, solo los piqueros. */ tight?: boolean; /** Con oficiales y estandartes. */ lead?: boolean }
 /** ¿Lucha en formación cerrada? Solo a pie y cuerpo a cuerpo. */
 export const isTight = (q: Pick<Squad, 'weapon' | 'mount' | 'tight'>) => canTight(q) && (q.tight ?? q.weapon === 'pica')
 export const canTight = (q: Pick<Squad, 'weapon' | 'mount'>) => (!q.mount || q.mount === 'foot') && WEAPONS.some(w => w.id === q.weapon && w.kind === 'melee')
+
+/** Los artilleros van cada uno con su pieza: ni oficial ni estandarte. */
+export const canLead = (q: Pick<Squad, 'weapon'>) => !isEngine(q.weapon)
+/** Soldados a cargo de cada oficial, que lleva a su lado un estandarte. Una tropa de menos de `LED` no los tiene. */
+const CHARGE = 150, LED = 6
+/** Quiénes mandan en una tropa ya colocada: por cada oficial, su puesto y el del estandarte, repartidos a lo largo de la formación y en su centro. */
+export function leaders(spots: { x: number; z: number }[]): [officer: number, banner: number][] {
+  if (spots.length < LED) return []
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
+  for (const p of spots) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); z0 = Math.min(z0, p.z); z1 = Math.max(z1, p.z) }
+  const pairs = Math.max(1, Math.round(spots.length / CHARGE)), wide = x1 - x0 > z1 - z0, used = new Set<number>()
+  const nearest = (x: number, z: number) => {
+    let best = -1, d = Infinity
+    spots.forEach((p, i) => { const e = Math.hypot(p.x - x, p.z - z); if (e < d && !used.has(i)) { d = e; best = i } })
+    used.add(best)
+    return best
+  }
+  return Array.from({ length: pairs }, (_, k) => {
+    const t = (k + 0.5) / pairs, x = wide ? x0 + (x1 - x0) * t : (x0 + x1) / 2, z = wide ? (z0 + z1) / 2 : z0 + (z1 - z0) * t
+    return [nearest(x, z), nearest(x, z)]
+  })
+}
 
 const MARGIN = 0.6
 

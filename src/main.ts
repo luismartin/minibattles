@@ -1,4 +1,4 @@
-import { canTight, isEngine, isTight, randomLayout, type Rect, type Squad } from './sim/formation'
+import { canLead, canTight, isEngine, isTight, randomLayout, type Rect, type Squad } from './sim/formation'
 import { setBoard } from './sim/board'
 import { DT, Sim } from './sim/sim'
 import { Terrain, type Point } from './sim/terrain'
@@ -35,7 +35,7 @@ const SHOOTERS = WEAPONS.filter(w => w.kind !== 'melee')
 const pauses: Record<string, number> = Object.fromEntries(SHOOTERS.map(w => [w.id, w.cooldown]))
 
 function loadPreset(i: number) {
-  squads = PRESETS[i].rows.map(([team, weapon, count, x0, z0, x1, z1, mount, shield, tight]) => ({ id: nextId++, team, weapon, count, mount: mount ?? 'foot', shield, tight, rect: outward({ x0, z0, x1, z1 }, scale) }))
+  squads = PRESETS[i].rows.map(([team, weapon, count, x0, z0, x1, z1, extra]) => ({ id: nextId++, team, weapon, count, mount: 'foot', ...extra, rect: outward({ x0, z0, x1, z1 }, scale) }))
 }
 /** Aleja o acerca una formación al centro en proporción al tablero, sin cambiar su tamaño. */
 function outward(r: Rect, k: number): Rect {
@@ -130,6 +130,8 @@ function squadRow(q: Squad) {
   shield.onchange = () => { q.shield = shield.checked; deploy() }
   const ranks = canTight(q), tight = el('input', { type: 'checkbox', checked: isTight(q), disabled: !ranks, ariaLabel: 'Formación cerrada' })
   tight.onchange = () => { q.tight = tight.checked; deploy() }
+  const led = canLead(q), lead = el('input', { type: 'checkbox', checked: led && !!q.lead, disabled: !led, ariaLabel: 'Oficiales y estandartes' })
+  lead.onchange = () => { q.lead = lead.checked; deploy() }
   const count = el('input', { type: 'number', min: '1', max: String(room(q)), value: String(q.count), ariaLabel: 'Número de soldados' })
   const apply = () => {
     q.count = Math.max(1, Math.min(room(q), Math.floor(+count.value) || 1))
@@ -144,7 +146,8 @@ function squadRow(q: Squad) {
   del.onclick = () => { squads = squads.filter(o => o !== q); if (drawing === q.id) stopDrawing(); else drawPanel(); deploy() }
   return el('div', { className: 'squad' }, weapon, mount, count, place, del,
     el('label', { className: 'check' }, shield, free ? 'Con escudo' : 'Sin mano libre para el escudo'),
-    ranks ? el('label', { className: 'check' }, tight, 'En formación cerrada') : '')
+    ranks ? el('label', { className: 'check' }, tight, 'En formación cerrada') : '',
+    led ? el('label', { className: 'check' }, lead, 'Con oficiales y estandartes') : '')
 }
 
 /** Redondea el trazo a mano alzada (dos pasadas de Chaikin). */
