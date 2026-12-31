@@ -12,6 +12,7 @@ import { LANDS, PRESETS } from '../src/presets'
 import type { View } from '../src/view/scene'
 import { FACES, Mood, mood } from '../src/view/faces'
 import { dress } from '../src/view/outfits'
+import { drawBeasts } from '../src/view/beasts'
 import { DRESSED, drawSoldiers, HELD, type Look } from '../src/view/soldiers'
 
 // La aplicación de verdad, salvo la tarjeta gráfica.
@@ -89,7 +90,7 @@ describe('interfaz', () => {
 
   it('R71 la preparación solo tiene lo de esa batalla; lo general está en los ajustes', () => {
     for (const id of ['preset', 'size', 'land', 'road', 'teams', 'random', 'start']) expect($(id).closest('#panel'), id).toBeTruthy()
-    for (const id of ['level', 'ff', 'flee', 'pauses']) { expect($(id).closest('#settings'), id).toBeTruthy(); expect($(id).closest('#panel'), id).toBeNull() }
+    for (const id of ['level', 'ff', 'flee', 'escape', 'pauses']) { expect($(id).closest('#settings'), id).toBeTruthy(); expect($(id).closest('#panel'), id).toBeNull() }
   })
 
   it('R71 los ajustes vuelven a sus valores de partida', () => {
@@ -98,6 +99,32 @@ describe('interfaz', () => {
     expect(rules()).toEqual([false, 4, 10])
     $('defaults').click()
     expect(rules()).toEqual([true, 2, 7])
+  })
+
+  it('R74 R75 escapar es un ajuste, activado de partida, que manda en la batalla en marcha y en sus contadores', () => {
+    const box = $<HTMLInputElement>('escape'), score = () => $('score').textContent!.replaceAll('\u00a0', ' '), flip = (on: boolean) => { box.checked = on; box.dispatchEvent(new Event('change')) }
+    expect(box.checked).toBe(true); expect(mb.sim.cfg.escape).toBe(true)
+    $('start').click()
+    const s = mb.sim
+    expect(score()).toContain('0 huyendo, 0 huidos')
+    flip(false)
+    expect(mb.sim).toBe(s); expect(s.cfg.escape).toBe(false)
+    expect(score()).toContain('0 huyendo'); expect(score()).not.toMatch(/huidos?/)
+    flip(true)
+    // Uno del bando A, junto al borde y huyendo: pasa de un contador al otro.
+    s.state[0] = St.Flee; s.x[0] = 1 - HALF_X; s.counts[0].flee = 1
+    for (let k = 0; k < 20 && s.state[0] !== St.Gone; k++) tick(50)
+    expect(s.state[0]).toBe(St.Gone)
+    expect(score()).toContain('0 huyendo, 1 huido,')
+    // Todos los de B escapan: pierden, y el mensaje lo cuenta.
+    for (let i = 0; i < s.n; i++) if (s.team[i]) s.state[i] = St.Gone
+    tick(50)
+    const b = s.counts[1].gone
+    expect($('result').textContent).toContain('Gana el Bando A')
+    expect($('result').textContent).toContain(`Huidos: 1 del Bando A y ${b} del Bando B`)
+    $('back').click()
+    flip(false); expect(mb.sim.cfg.escape).toBe(false)
+    $('defaults').click(); expect(mb.sim.cfg.escape).toBe(true)
   })
 
   it('R72 en batalla todo está tras el botón de menú, que se abre y se cierra', () => {
@@ -520,6 +547,18 @@ describe('figuras de los soldados', () => {
     expect(min.y).toBeCloseTo(0, 1); expect(max.y).toBeCloseTo(1.8, 1)
     // Ninguna pieza sale del revés ni deformada.
     for (let k = 0; k < 10; k++) expect(new THREE.Matrix4().fromArray(d.limbs, k * 16).determinant()).toBeGreaterThan(0)
+  })
+
+  it('R74 quien ha escapado deja de dibujarse, y su montura también', () => {
+    const s = pair('espada', { mount: 'horse' })
+    const beasts = () => drawBeasts(s, 1, s.terrain, team, new Float32Array(16 * 99), new Float32Array(3 * 99))
+    const two = beasts()
+    s.state[0] = St.Gone
+    expect(beasts()).toBe(two / 2)
+    const d = draw(s)
+    expect(d.n.limbs).toBe(5); expect(d.n.held).toBe(1)
+    expect([...d.trunk.slice(0, 16)].every(v => v === 0)).toBe(true)
+    expect(d.trunk[31]).toBe(1)
   })
 
   it('R66 todo el cuerpo es del color del bando, sin petos', () => {

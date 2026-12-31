@@ -59,7 +59,7 @@ const total = (t: number) => squads.reduce((s, q) => s + (q.team === t ? q.count
 function deploy() {
   sim = new Sim({
     squads, terrain, friendlyFire: $<HTMLInputElement>('ff').checked,
-    fleeRatio: +$<HTMLInputElement>('flee').value, pauses: { ...pauses }, seed: (Math.random() * 2 ** 31) | 0,
+    fleeRatio: +$<HTMLInputElement>('flee').value, escape: $<HTMLInputElement>('escape').checked, pauses: { ...pauses }, seed: (Math.random() * 2 ** 31) | 0,
   })
   pending = 0
   view.reset()
@@ -231,16 +231,20 @@ const scoreCells = NAMES.map((n, t) => {
 function drawScore() {
   sim.counts.forEach((c, t) => {
     scoreCells[t].big.textContent = String(c.fight + c.flee)
-    scoreCells[t].small.textContent = `${c.flee} huyen, ${c.wounded + c.dying} heridos, ${c.dead} muertos`
+    // Si se quita la escapatoria a media batalla, los que ya se habían ido se siguen contando.
+    const gone = escape.checked || c.gone ? `${c.gone} ${c.gone === 1 ? 'huido' : 'huidos'}, ` : ''
+    scoreCells[t].small.textContent = `${c.flee} huyendo, ${gone}${c.wounded + c.dying} heridos, ${c.dead} muertos`.replace(/(\d) /g, '$1\u00a0') // cada cifra, en la misma línea que su palabra
   })
 }
 function showResult() {
   const w = sim.winner, box = $('result')
   const alive = w < 2 ? sim.counts[w as 0 | 1] : null
+  const fled = sim.counts.flatMap((c, t) => (c.gone ? [`${c.gone} del ${NAMES[t]}`] : [])).join(' y ')
   box.style.setProperty('--c', w === 0 ? 'var(--a)' : w === 1 ? 'var(--b)' : '#fff')
   box.replaceChildren(
     el('strong', { textContent: w === 2 ? 'Nadie queda en pie' : `Gana el ${NAMES[w]}` }),
     el('span', { textContent: `${alive ? `${alive.fight + alive.flee} de ${alive.start} en pie, ` : ''}${Math.round(sim.time)} s de batalla` }),
+    ...(fled ? [el('span', { textContent: `Huidos: ${fled}` })] : []),
     el('button', { textContent: 'Volver a preparar', onclick: () => $('back').click() }),
   )
   box.hidden = false
@@ -249,7 +253,7 @@ function showResult() {
 // ---------------------------------------------------------------- ajustes
 
 const LEVELS: Record<Level, string> = { sencillo: 'Sencillo', figuras: 'Figuras', vestidos: 'Vestidos' }
-const level = $<HTMLSelectElement>('level'), ff = $<HTMLInputElement>('ff'), flee = $<HTMLInputElement>('flee')
+const level = $<HTMLSelectElement>('level'), ff = $<HTMLInputElement>('ff'), flee = $<HTMLInputElement>('flee'), escape = $<HTMLInputElement>('escape')
 level.append(...Object.entries(LEVELS).map(([value, textContent]) => el('option', { value, textContent })))
 const recall = (key: string) => { try { return localStorage.getItem(key) } catch { return null /* navegación privada */ } }
 const remember = (key: string, value: string) => { try { localStorage.setItem(key, value) } catch { /* sin almacenamiento, solo dura esta visita */ } }
@@ -261,9 +265,11 @@ function applyRules() {
   if (mode === 'battle') {
     sim.cfg.friendlyFire = ff.checked
     sim.cfg.fleeRatio = +flee.value
+    sim.cfg.escape = escape.checked
+    drawScore()
     for (const w of SHOOTERS) sim.retime(w.id, pauses[w.id])
   } else deploy()
-  remember('ajustes', JSON.stringify({ friendlyFire: ff.checked, fleeRatio: +flee.value, pauses }))
+  remember('ajustes', JSON.stringify({ friendlyFire: ff.checked, fleeRatio: +flee.value, escape: escape.checked, pauses }))
 }
 const showFlee = () => { $('fleeOut').textContent = `${(+flee.value).toLocaleString('es')} enemigos por soldado` }
 const setPause = SHOOTERS.map(w => {
@@ -277,13 +283,13 @@ const setPause = SHOOTERS.map(w => {
   return put
 })
 /** Pone unos ajustes en los mandos; lo que falte o no valga queda como de partida. */
-function setRules(r: { friendlyFire?: unknown; fleeRatio?: unknown; pauses?: Record<string, unknown> } = {}) {
+function setRules(r: { friendlyFire?: unknown; fleeRatio?: unknown; escape?: unknown; pauses?: Record<string, unknown> } = {}) {
   const num = (v: unknown, or: number) => (typeof v === 'number' && Number.isFinite(v) ? v : or)
-  ff.checked = r.friendlyFire !== false
+  ff.checked = r.friendlyFire !== false; escape.checked = r.escape !== false
   flee.value = String(num(r.fleeRatio, 2)); showFlee()
   SHOOTERS.forEach((w, k) => setPause[k](num(r.pauses?.[w.id], w.cooldown)))
 }
-ff.onchange = applyRules
+ff.onchange = escape.onchange = applyRules
 flee.oninput = () => { showFlee(); applyRules() }
 $('defaults').onclick = () => { setRules(); applyRules(); setLevel('figuras'); remember('detalle', 'figuras') }
 {

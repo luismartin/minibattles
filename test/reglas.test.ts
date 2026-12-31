@@ -17,6 +17,7 @@ it('todas las reglas de REGLAS.md tienen prueba, y ninguna prueba cita una regla
 it('cada regla tiene una avería en sabotajes.ts, y todas siguen encajando en el código', () => {
   expect(rules.filter(r => !SABOTAGES.some(s => s.rule === r)), 'reglas sin avería').toEqual([])
   expect(SABOTAGES.filter(s => !rules.includes(s.rule)).map(s => s.rule), 'averías de reglas que no existen').toEqual([])
-  const loose = SABOTAGES.filter(s => (SOURCES[`../${s.file}`] ?? '').split(s.find).length !== 2 || s.find === s.into)
+  // Git en Windows puede dejar los archivos con CRLF.
+  const loose = SABOTAGES.filter(s => (SOURCES[`../${s.file}`] ?? '').replaceAll('\r\n', '\n').split(s.find).length !== 2 || s.find === s.into)
   expect(loose.map(s => `${s.rule} ${s.what}`), 'averías cuyo texto ya no aparece una sola vez').toEqual([])
 })

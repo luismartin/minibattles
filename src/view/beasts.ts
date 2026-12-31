@@ -1,6 +1,6 @@
 import type * as THREE from 'three'
 import type { Beast } from '../sim/mounts'
-import type { Sim } from '../sim/sim'
+import { St, type Sim } from '../sim/sim'
 import type { Terrain } from '../sim/terrain'
 
 /** Cajas que caben en el buffer: 1200 caballos de 9 piezas y 120 elefantes de 15. */
@@ -59,6 +59,7 @@ export function drawBeasts(sim: Sim, a: number, T: Terrain, colors: THREE.Color[
     n++
   }
   sim.beasts.forEach((b: Beast, i) => {
+    if (b.rider >= 0 && sim.state[b.rider] === St.Gone) return // escapó con su jinete
     const S = SHAPES[b.kind.id as 'horse' | 'elephant'], L = S.legs
     const x = b.px + (b.x - b.px) * a, z = b.pz + (b.z - b.pz) * a, roll = b.proll + (b.roll - b.proll) * a
     const sy = Math.sin(b.heading), cy = Math.cos(b.heading), reach = L.z

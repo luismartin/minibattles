@@ -1,5 +1,6 @@
 // Juega miles de partidas sin dibujo en todos los núcleos y resume quién queda en pie.
 //   npm run medir -- [semillas por caso] [filtro de ejército] [carpeta donde está el paquete ya compilado]
+// Con HUIDA=no, nadie puede escapar del tablero.
 import { availableParallelism, tmpdir } from 'node:os'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -35,6 +36,7 @@ if (!isMainThread) {
     const row = [name.padEnd(60), `n=${g.length}`.padEnd(7), `${(sum(g, x => x.time) / g.length).toFixed(0)} s`.padStart(6), `sin acabar ${sum(g, x => +(x.winner < 0))}`]
     row.push(`gana A ${pct(sum(g, x => +(x.winner === 0)) / g.length)}`)
     row.push(`bajas por proyectil ${pct(sum(g, x => x.downs.shot) / Math.max(1, sum(g, x => x.downs.shot + x.downs.hand)))}`)
+    row.push(`huidos ${pct(sum(g, x => (x.gone.arcos ?? 0) + (x.gone.resto ?? 0)) / sum(g, x => (x.start.arcos ?? 0) + (x.start.resto ?? 0)))}`)
     if (both.length) {
       const share = x => (x.left.arcos ?? 0) / Math.max(1, (x.left.arcos ?? 0) + (x.left.resto ?? 0))
       row.push(`sobreviven arcos ${pct(sum(both, x => x.left.arcos ?? 0) / sum(both, x => x.start.arcos))} resto ${pct(sum(both, x => x.left.resto ?? 0) / sum(both, x => x.start.resto))}`)
